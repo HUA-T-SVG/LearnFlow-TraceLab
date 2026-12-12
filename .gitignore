@@ -1,0 +1,44 @@
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.local
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Dependencies, builds and test output
+node_modules/
+dist/
+coverage/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+*.log
+.screenshots/
+.trae-html-share-packages/
+*.zip
+
+# Runtime data and local acceptance evidence
+/tracelab/backend/data/
+/tracelab/ai_logs/
+uploads/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+
+# Competition drafts, private design requests and reference images
+/tracelab/docs/问卷与原型/
+/tracelab_*.jpg
+/项目计划书大纲.md
+/M1-M3_开发测试与部署交接.md

@@ -1,0 +1,155 @@
+// TraceLab 实验服务的唯一入口：所有请求、错误文案和文件地址都从这里走，
+// 页面里不直接拼 URL，换成线上地址时只改 VITE_TRACELAB_API_BASE。
+
+const DEFAULT_BASE = 'http://127.0.0.1:8000'
+
+export const TRACELAB_BASE = (import.meta.env.VITE_TRACELAB_API_BASE || DEFAULT_BASE).replace(/\/+$/, '')
+
+export interface ApiEnvelope<T> {
+  code: number
+  message: string
+  data: T
+}
+
+export interface TraceLabProject {
+  id: string
+  title: string
+  course_name: string
+  description: string
+  created_at: string
+  counts?: { assets: number; traces: number; experiments: number }
+}
+
+export interface TraceLabAsset {
+  asset_id: string
+  project_id: string
+  device_source: string
+  asset_type: string
+  file_url: string
+  raw_content: string
+  corrected_content: string
+  confidence: number
+  uncertain_boxes: unknown[]
+  audio_timestamp_sec: number
+  created_at: string
+}
+
+export interface TraceLabTrace {
+  trace_id: string
+  project_id: string
+  error_type: string
+  error_message: string
+  code_snippet: string
+  tensor_summary: Record<string, string>
+  matched_concept: string
+  evidence_ids: string[]
+  unlocked_level: number
+  is_resolved: boolean
+  created_at: string
+  hint_l1?: string
+  hint_l2?: string
+  hint_l3?: string
+}
+
+export class TraceLabError extends Error {
+  code: number
+  status: number
+
+  constructor(message: string, code = -1, status = 0) {
+    super(message)
+    this.name = 'TraceLabError'
+    this.code = code
+    this.status = status
+  }
+
+  get isNetworkError() {
+    return this.status === 0
+  }
+}
+
+function toError(error: unknown): TraceLabError {
+  if (error instanceof TraceLabError) return error
+  return new TraceLabError(error instanceof Error ? error.message : '请求失败，请稍后重试')
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(`${TRACELAB_BASE}${path}`, init)
+  } catch {
+    throw new TraceLabError(`连不上实验服务 ${TRACELAB_BASE}，请确认后端已启动`)
+  }
+
+  const body = (await response.json().catch(() => null)) as ApiEnvelope<T> | null
+  if (!response.ok || !body || body.code !== 0) {
+    throw new TraceLabError(body?.message || `请求失败（HTTP ${response.status}）`, body?.code ?? response.status, response.status)
+  }
+  return body.data
+}
+
+export function assetUrl(fileUrl: string): string {
+  if (!fileUrl) return ''
+  if (/^https?:\/\//i.test(fileUrl)) return fileUrl
+  return `${TRACELAB_BASE}${fileUrl.startsWith('/') ? '' : '/'}${fileUrl}`
+}
+
+export interface UploadPayload {
+  projectId: string
+  deviceSource: 'phone' | 'tablet' | 'pc'
+  assetType: 'blackboard_photo' | 'audio_clip' | 'handwriting' | 'slide_page'
+  file: Blob
+  filename: string
+  audioTimestampSec?: number
+}
+
+export function uploadAsset(payload: UploadPayload, onProgress?: (percent: number) => void): Promise<TraceLabAsset> {
+  return new Promise((resolve, reject) => {
+    const form = new FormData()
+    form.append('project_id', payload.projectId)
+    form.append('device_source', payload.deviceSource)
+    form.append('asset_type', payload.assetType)
+    form.append('audio_timestamp_sec', String(payload.audioTimestampSec ?? 0))
+    form.append('file', payload.file, payload.filename)
+
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${TRACELAB_BASE}/api/v1/assets/upload`)
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100))
+    }
+    xhr.onload = () => {
+      let body: ApiEnvelope<TraceLabAsset> | null = null
+      try {
+        body = JSON.parse(xhr.responseText)
+      } catch {
+        body = null
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && body?.code === 0) {
+        resolve(body.data)
+        return
+      }
+      reject(new TraceLabError(body?.message || `上传失败（HTTP ${xhr.status}）`, body?.code ?? xhr.status, xhr.status))
+    }
+    xhr.onerror = () => reject(new TraceLabError('上传失败：连不上实验服务，请确认后端已启动'))
+    xhr.ontimeout = () => reject(new TraceLabError('上传超时，请检查网络后重试'))
+    xhr.send(form)
+  })
+}
+
+export const tracelabApi = {
+  listProjects: () => request<{ total: number; projects: TraceLabProject[] }>('/api/v1/projects'),
+
+  createProject: (payload: { title: string; course_name: string; description?: string }) =>
+    request<TraceLabProject>('/api/v1/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }),
+
+  listAssets: (projectId: string) =>
+    request<{ total: number; assets: TraceLabAsset[] }>(`/api/v1/projects/${encodeURIComponent(projectId)}/assets`),
+
+  listTraces: (projectId: string) =>
+    request<{ total: number; traces: TraceLabTrace[] }>(`/api/v1/projects/${encodeURIComponent(projectId)}/traces`)
+}
+
+export { toError }

@@ -1,0 +1,37 @@
+:root {
+  --bg: #050912;
+  --bg-soft: #070e1b;
+  --panel: rgba(13, 21, 38, 0.72);
+  --panel-strong: rgba(16, 26, 46, 0.9);
+  --panel-soft: rgba(18, 30, 52, 0.45);
+  --line: rgba(122, 170, 255, 0.12);
+  --line-strong: rgba(122, 200, 255, 0.26);
+
+  --text: #e9f2ff;
+  --text-2: #9db0cf;
+  --text-3: #607394;
+
+  --cyan: #22d3ee;
+  --cyan-soft: rgba(34, 211, 238, 0.14);
+  --violet: #8b5cf6;
+  --violet-soft: rgba(139, 92, 246, 0.14);
+  --mint: #2dd4bf;
+  --mint-soft: rgba(45, 212, 191, 0.14);
+  --lime: #a3e635;
+  --amber: #fbbf24;
+  --amber-soft: rgba(251, 191, 36, 0.14);
+  --rose: #fb7185;
+  --rose-soft: rgba(251, 113, 133, 0.14);
+
+  --grad: linear-gradient(135deg, #22d3ee 0%, #6366f1 52%, #a855f7 100%);
+  --grad-soft: linear-gradient(135deg, rgba(34, 211, 238, 0.18), rgba(139, 92, 246, 0.18));
+  --grad-line: linear-gradient(90deg, transparent, rgba(34, 211, 238, 0.7), rgba(139, 92, 246, 0.7), transparent);
+
+  --shadow-card: 0 24px 70px rgba(2, 8, 20, 0.55);
+  --shadow-glow: 0 0 40px rgba(34, 211, 238, 0.16);
+  --radius: 20px;
+  --radius-sm: 13px;
+
+  --font-sans: "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Code", Consolas, monospace;
+}

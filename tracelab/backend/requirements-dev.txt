@@ -1,0 +1,6 @@
+-r requirements.txt
+-r ../sdk/requirements.txt
+ipython
+ipykernel
+nbclient
+nbformat
