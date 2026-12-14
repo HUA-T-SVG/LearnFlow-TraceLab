@@ -13,3 +13,8 @@ createApp(App)
   .use(router)
   .use(ElementPlus, { locale: zhCn })
   .mount('#app')
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register(import.meta.env.BASE_URL + 'capture-sw.js')
+    .catch(() => console.warn('离线页面缓存不可用，重新打开页面需要联网'))
+}

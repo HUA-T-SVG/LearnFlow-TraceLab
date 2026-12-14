@@ -1,17 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useAuthStore } from '@/stores/auth'
+import { useProjectRoom, devices } from '@/api/projectRoom'
+import { newOperationId, useTransfers, type Transfer } from '@/api/transfers'
+import SendToDevice from '@/components/SendToDevice.vue'
 import { ElMessage } from 'element-plus'
 import {
   AlertTriangle, AudioLines, Camera, CheckCircle2, FolderOpen, FolderPlus,
-  ImagePlus, Mic, RefreshCw, Square, UploadCloud
+  ImagePlus, Mic, Monitor, Radio, RefreshCw, Smartphone, Square, Tablet, UploadCloud
 } from 'lucide-vue-next'
 import PageHeader from '@/components/PageHeader.vue'
 import {
-  TRACELAB_BASE, assetUrl, toError, tracelabApi, uploadAsset,
+  TRACELAB_BASE, assetUrl, toError, tracelabApi,
   type TraceLabAsset, type TraceLabProject, type TraceLabTrace
 } from '@/api/tracelab'
 
-type UploadState = 'idle' | 'ready' | 'uploading' | 'done' | 'error'
+type UploadState = 'idle' | 'ready' | 'uploading' | 'done' | 'error' | 'queued'
 
 const projects = ref<TraceLabProject[]>([])
 const projectId = ref('')
@@ -75,48 +79,150 @@ function markBackendDown(error: unknown) {
   return parsed.message
 }
 
+const scope = JSON.stringify([TRACELAB_BASE, useAuthStore().user?.username || ''])
+const cacheKey = 'tracelab.projects.' + scope
+const selectedKey = 'tracelab.selected.' + scope
+const photoId = ref('')
+const audioId = ref('')
+const activeFocus = ref('')
+const focusNotice = ref('')
+let incoming = ''
+let refreshTimer = 0
+let projectToken = 0
+let disposed = false
+
+const { pending, saving, storageError, discard, enqueue, send, flush } = useTransfers(scope, item => {
+  if (item.projectId !== projectId.value) return
+  if (photoId.value === item.operationId) photoState.value = 'done'
+  if (audioId.value === item.operationId) audioState.value = 'done'
+  scheduleRefresh()
+})
+
+const { device, status, connected, peers, connect, handoff } = useProjectRoom(
+  projectId,
+  () => { scheduleRefresh(); void flush() },
+  scheduleRefresh,
+  (id, sender) => {
+    incoming = id
+    focusNotice.value = devices[sender] + '发来了接续请求'
+    scheduleRefresh()
+  },
+  () => {
+    ElMessage.warning('当前项目已删除')
+    projects.value = projects.value.filter(p => p.id !== projectId.value)
+    projectId.value = ''
+    rememberProjects()
+    void loadProjects()
+  }
+)
+const projectLocked = computed(() => isBusy.value || recording.value ||
+  (!!projectId.value && [photoState.value, audioState.value].includes('ready')))
+
+async function discardTransfer(task: Transfer) {
+  if (!await discard(task)) return
+  if (photoId.value === task.operationId) cancelPhoto()
+  if (audioId.value === task.operationId) cancelAudio()
+}
+
+function scheduleRefresh() {
+  if (disposed || refreshTimer) return
+  refreshTimer = window.setTimeout(() => {
+    refreshTimer = 0
+    void loadProjectData()
+  }, 120)
+}
+
+async function pages<T>(fetchPage: (offset: number) => Promise<{ rows: T[]; total: number }>, key: (item: T) => string) {
+  const values = new Map<string, T>()
+  let offset = 0
+  while (true) {
+    const page = await fetchPage(offset)
+    for (const row of page.rows) values.set(key(row), row)
+    offset += page.rows.length
+    if (offset >= page.total || !page.rows.length) return [...values.values()]
+  }
+}
+
+function rememberProjects() {
+  // Only project descriptors are needed to start an offline capture.
+  try {
+    localStorage.setItem(cacheKey, JSON.stringify(projects.value.map(({ id, title, course_name, created_at }) =>
+      ({ id, title, course_name, created_at }))))
+  } catch { storageError.value = '无法保存项目列表，离线时请不要关闭此页面。' }
+}
+
+function chooseProject() {
+  let remembered: string | null = null
+  try { remembered = localStorage.getItem(selectedKey) } catch { /* 仅使用本页的选择 */ }
+  const found = projects.value.find(p => p.id === projectId.value) || projects.value.find(p => p.id === remembered)
+  projectId.value = found?.id || projects.value[0]?.id || ''
+}
+
 async function loadProjects() {
+  const token = ++projectToken
   loadingProjects.value = true
   try {
-    const data = await tracelabApi.listProjects()
-    projects.value = data.projects
+    const list = await pages<TraceLabProject>(async offset => {
+      const { projects, total } = await tracelabApi.listProjects(offset)
+      return { rows: projects, total }
+    }, row => row.id)
+    if (token !== projectToken || disposed) return
+    projects.value = list
     backendDown.value = false
     lastError.value = ''
-    const remembered = localStorage.getItem('tracelab.project') || ''
-    projectId.value = data.projects.some(item => item.id === remembered)
-      ? remembered
-      : data.projects.some(item => item.id === projectId.value)
-        ? projectId.value
-        : data.projects[0]?.id || ''
+    rememberProjects()
+    chooseProject()
   } catch (error) {
+    if (token !== projectToken || disposed) return
     backendDown.value = true
     lastError.value = messageOf(error)
   } finally {
-    loadingProjects.value = false
+    if (token === projectToken) loadingProjects.value = false
   }
 }
 
 async function loadProjectData() {
-  if (!projectId.value) {
-    assets.value = []
-    traces.value = []
-    return
-  }
+  const id = projectId.value
+  if (!id || disposed) return
   const token = ++dataToken
   dataLoading.value = true
   try {
-    const [assetData, traceData] = await Promise.all([
-      tracelabApi.listAssets(projectId.value),
-      tracelabApi.listTraces(projectId.value)
+    const [photos, errors, project] = await Promise.all([
+      pages<TraceLabAsset>(async offset => {
+        const { assets, total } = await tracelabApi.listAssets(id, offset)
+        return { rows: assets, total }
+      }, row => row.asset_id),
+      pages<TraceLabTrace>(async offset => {
+        const { traces, total } = await tracelabApi.listTraces(id, offset)
+        return { rows: traces, total }
+      }, row => row.trace_id),
+      tracelabApi.getProject(id)
     ])
-    if (token !== dataToken) return
-    assets.value = assetData.assets
-    traces.value = traceData.traces
+    if (token !== dataToken || id !== projectId.value) return
+    assets.value = photos
+    traces.value = errors
+    if (selectedProject.value) selectedProject.value.counts = project.counts
     backendDown.value = false
     lastError.value = ''
+    if (incoming) {
+      const target = incoming
+      await nextTick()
+      if (id !== projectId.value || incoming !== target) return
+      const el = document.getElementById('focus-' + target)
+      incoming = ''
+      if (!el) {
+        focusNotice.value = ''
+        ElMessage.warning('暂时没有找到这条记录，请刷新后重试')
+        return
+      }
+      activeFocus.value = target
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      ElMessage.success(focusNotice.value + '，已定位到对应记录')
+    }
   } catch (error) {
     if (token !== dataToken) return
     lastError.value = markBackendDown(error)
+    if (toError(error).status === 404) void loadProjects()
   } finally {
     if (token === dataToken) dataLoading.value = false
   }
@@ -124,15 +230,26 @@ async function loadProjectData() {
 
 async function refreshAll() {
   await loadProjects()
+  if (!connected.value) connect()
   await loadProjectData()
+  void flush()
 }
 
-function onProjectChange() {
-  if (projectId.value) localStorage.setItem('tracelab.project', projectId.value)
+watch(projectId, (id, previous) => {
+  ++dataToken
   assets.value = []
   traces.value = []
-  loadProjectData()
-}
+  incoming = activeFocus.value = focusNotice.value = ''
+  dataLoading.value = false
+  if (previous) {
+    cancelPhoto()
+    cancelAudio()
+  }
+  if (id) {
+    try { localStorage.setItem(selectedKey, id) } catch { /* storage disabled */ }
+    scheduleRefresh()
+  }
+}, { flush: 'sync' })
 
 function openCreate() {
   newTitle.value = ''
@@ -157,10 +274,11 @@ async function submitProject() {
     const project = await tracelabApi.createProject({ title, course_name: course, description: newDesc.value.trim() })
     projects.value = [{ ...project, counts: { assets: 0, traces: 0, experiments: 0 } }, ...projects.value]
     projectId.value = project.id
-    localStorage.setItem('tracelab.project', project.id)
+    ++projectToken
+    loadingProjects.value = false
+    rememberProjects()
     createOpen.value = false
     ElMessage.success('项目已创建，可以开始上传素材了')
-    await loadProjectData()
   } catch (error) {
     ElMessage.error(messageOf(error))
   } finally {
@@ -181,7 +299,10 @@ async function acceptPhoto(file: File | undefined | null) {
   }
   photoError.value = ''
   try {
+    const originalProject = projectId.value
     const compressed = await compressImage(file)
+    if (disposed || (originalProject && originalProject !== projectId.value)) return
+    photoId.value = ''
     photoOriginalBytes.value = file.size
     photoCompressedBytes.value = compressed.blob.size
     photoSize.value = `${compressed.width} × ${compressed.height}`
@@ -248,6 +369,7 @@ function loadBitmap(file: File): Promise<ImageBitmap | HTMLImageElement> {
 }
 
 function cancelPhoto() {
+  photoId.value = ''
   if (photoPreview.value) URL.revokeObjectURL(photoPreview.value)
   photoPreview.value = ''
   photoBlob.value = null
@@ -259,33 +381,38 @@ function cancelPhoto() {
   photoSize.value = ''
 }
 
-async function uploadPhoto() {
-  if (!projectId.value) {
-    ElMessage.warning('先选一个实验项目，再上传板书')
-    return
-  }
-  if (!photoBlob.value) return
-  const targetProject = projectId.value
-  photoState.value = 'uploading'
-  photoProgress.value = 0
-  photoError.value = ''
+async function submitMedia(photo: boolean) {
+  const file = photo ? photoBlob.value : audioBlob.value
+  const state = photo ? photoState : audioState
+  const progress = photo ? photoProgress : audioProgress
+  const errorText = photo ? photoError : audioError
+  const operation = photo ? photoId : audioId
+  if (!selectedProject.value || !file || !['ready', 'error'].includes(state.value)) return
+  const id = newOperationId()
+  operation.value = id
+  state.value = 'uploading'
+  progress.value = 0
+  errorText.value = ''
   try {
-    await uploadAsset(
-      {
-        projectId: targetProject,
-        deviceSource: 'phone',
-        assetType: 'blackboard_photo',
-        file: photoBlob.value,
-        filename: photoName.value
-      },
-      percent => { photoProgress.value = percent }
-    )
-    photoState.value = 'done'
-    ElMessage.success('板书已上传，电脑端和后续刷新都能看到')
-    await loadProjectData()
+    await enqueue({
+      operationId: id,
+      projectId: selectedProject.value.id,
+      projectTitle: selectedProject.value.title,
+      deviceSource: device.value,
+      created: Date.now(),
+      assetType: photo ? 'blackboard_photo' : 'audio_clip',
+      file,
+      filename: photo ? photoName.value : audioName.value,
+      audioTimestampSec: photo ? 0 : recordedStartSec.value
+    }, percent => { progress.value = percent })
+    if (operation.value === id && state.value === 'uploading') {
+      // A different tab may already have delivered the stored operation.
+      state.value = pending.value.some(row => row.operationId === id) ? 'queued' : 'done'
+    }
   } catch (error) {
-    photoState.value = 'error'
-    photoError.value = markBackendDown(error)
+    if (operation.value !== id) return
+    state.value = 'error'
+    errorText.value = messageOf(error)
   }
 }
 
@@ -307,6 +434,7 @@ function acceptAudioFile(file: File) {
     return
   }
   if (audioPreview.value) URL.revokeObjectURL(audioPreview.value)
+  audioId.value = ''
   audioBlob.value = file
   audioName.value = file.name || 'recording'
   audioPreview.value = URL.createObjectURL(file)
@@ -337,7 +465,9 @@ async function startRecording() {
   recorder.ondataavailable = event => {
     if (event.data.size) chunks.push(event.data)
   }
+  const recordingProject = projectId.value
   recorder.onstop = () => {
+    if (disposed || recordingProject !== projectId.value) { stopStream(); return }
     const type = recorder?.mimeType || 'audio/webm'
     const blob = new Blob(chunks, { type })
     const suffix = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm'
@@ -376,6 +506,7 @@ function stopStream() {
 
 function acceptRecordedAudio(blob: Blob, name: string) {
   if (audioPreview.value) URL.revokeObjectURL(audioPreview.value)
+  audioId.value = ''
   audioBlob.value = blob
   audioName.value = name
   audioPreview.value = URL.createObjectURL(blob)
@@ -384,6 +515,7 @@ function acceptRecordedAudio(blob: Blob, name: string) {
 }
 
 function cancelAudio() {
+  audioId.value = ''
   if (recording.value) stopRecording()
   if (audioPreview.value) URL.revokeObjectURL(audioPreview.value)
   audioPreview.value = ''
@@ -395,36 +527,8 @@ function cancelAudio() {
   recordSeconds.value = 0
 }
 
-async function uploadAudio() {
-  if (!projectId.value) {
-    ElMessage.warning('先选一个实验项目，再上传录音')
-    return
-  }
-  if (!audioBlob.value) return
-  const targetProject = projectId.value
-  audioState.value = 'uploading'
-  audioProgress.value = 0
-  audioError.value = ''
-  try {
-    await uploadAsset(
-      {
-        projectId: targetProject,
-        deviceSource: 'phone',
-        assetType: 'audio_clip',
-        file: audioBlob.value,
-        filename: audioName.value,
-        audioTimestampSec: recordedStartSec.value
-      },
-      percent => { audioProgress.value = percent }
-    )
-    audioState.value = 'done'
-    ElMessage.success('录音已上传，可以在这里直接播放')
-    await loadProjectData()
-  } catch (error) {
-    audioState.value = 'error'
-    audioError.value = markBackendDown(error)
-  }
-}
+function uploadAudio() { return submitMedia(false) }
+function uploadPhoto() { return submitMedia(true) }
 
 function formatKB(bytes: number) {
   if (!bytes) return '0 KB'
@@ -461,12 +565,21 @@ function firstVars(summary: Record<string, string>) {
   return Object.entries(summary || {}).slice(0, 3)
 }
 
-onMounted(async () => {
-  await loadProjects()
-  await loadProjectData()
+onMounted(() => {
+  try {
+    const cached = JSON.parse(localStorage.getItem(cacheKey) || '[]')
+    if (Array.isArray(cached)) projects.value = cached
+    chooseProject()
+  } catch { /* Online refresh below restores invalid cache. */ }
+  void loadProjects()
+  window.addEventListener('online', loadProjects)
 })
 
 onUnmounted(() => {
+  disposed = true
+  ++dataToken
+  clearTimeout(refreshTimer)
+  window.removeEventListener('online', loadProjects)
   if (recordTimer) clearInterval(recordTimer)
   if (recorder && recorder.state !== 'inactive') recorder.stop()
   stopStream()
@@ -480,13 +593,13 @@ onUnmounted(() => {
     <PageHeader
       eyebrow="EXPERIMENT CAPTURE"
       title="实验采集"
-      desc="先选一个实验项目，把手机拍的板书和课堂录音传进来；同一项目下的素材、报错和实验记录会归到一起，刷新页面依然在。"
+      desc="在手机、平板和电脑上打开同一项目，实时查看素材和异常。点记录下方的「发到」可在另一台设备继续。"
     >
       <template #actions>
         <button class="btn-ghost" :disabled="loadingProjects" @click="refreshAll">
           <RefreshCw :size="14" /> 刷新
         </button>
-        <button class="btn-primary" @click="openCreate">
+        <button class="btn-primary" :disabled="projectLocked || creating" @click="openCreate">
           <FolderPlus :size="15" /> 新建项目
         </button>
       </template>
@@ -506,7 +619,7 @@ onUnmounted(() => {
         <div class="pb-label">当前实验项目</div>
         <el-select
           v-model="projectId" class="project-select" placeholder="选择一个项目" filterable
-          :loading="loadingProjects" @change="onProjectChange"
+          :loading="loadingProjects && !projects.length" :disabled="projectLocked || creating"
         >
           <el-option v-for="item in projects" :key="item.id" :label="item.title" :value="item.id">
             <span>{{ item.title }}</span>
@@ -521,6 +634,7 @@ onUnmounted(() => {
         <div v-else class="proj-meta">
           <span class="tiny dim">还没有项目，点右上角「新建项目」建一个，或在电脑端用 API 创建。</span>
         </div>
+        <span v-if="projectLocked" class="tiny dim">上传或取消本次采集后即可切换项目</span>
       </div>
       <div class="pb-stats">
         <div class="pb-stat"><b>{{ assets.length }}</b><span>素材</span></div>
@@ -529,11 +643,56 @@ onUnmounted(() => {
       </div>
     </section>
 
+    <section class="glass sync-panel" :class="{live: connected}" aria-label="设备同步">
+      <div class="sync-row">
+        <div class="sync-title" role="status">
+          <Radio :size="17" />
+          <strong>{{ projectId ? status : '等待选择项目' }}</strong>
+          <span v-if="connected" class="tiny">同项目 {{ Object.values(peers).reduce((a, b) => a + b, 0) }} 个连接</span>
+          <button v-else-if="projectId" class="mini-link" @click="connect">重新连接</button>
+        </div>
+        <div class="device-list" role="group" aria-label="本机设备类型">
+          <span class="tiny">本机</span>
+          <button v-for="(label, key) in devices" :key="key" :data-device="key" :aria-pressed="device === key"
+            :title="'切换本机身份为' + label" @click="device = key">
+            <component :is="key === 'phone' ? Smartphone : key === 'tablet' ? Tablet : Monitor" :size="14" />
+            {{ label }}<i v-if="peers[key]" :title="peers[key] + ' 个连接'" />
+          </button>
+        </div>
+      </div>
+      <div v-if="status === '连接被拒绝'" role="alert" class="error-line">实时连接被拒绝，请检查服务端允许的来源和设备配置后重新连接。</div>
+      <div v-else-if="status === '连接异常'" role="alert" class="error-line">实时同步多次失败，正在自动重试。请检查网络、服务地址和允许的来源。</div>
+      <div v-if="focusNotice && activeFocus" class="sync-row notice">
+        <span>{{ focusNotice }} · {{ activeFocus }}</span>
+        <button class="mini-link" @click="activeFocus = focusNotice = ''">取消高亮</button>
+      </div>
+      <div v-if="storageError" role="alert" class="error-line">{{ storageError }}</div>
+      <div v-if="pending.length" class="outbox">
+        <div class="sync-row">
+          <b>本机待传 · {{ pending.length }}</b>
+          <span class="tiny">恢复连接后传到原项目，上传成功后自动清除本机副本</span>
+        </div>
+        <div v-for="task in pending" :key="task.operationId" class="transfer">
+          <div class="transfer-info">
+            <div>{{ task.filename }} · {{ formatKB(task.file.size) }}</div>
+            <div class="tiny">{{ task.projectTitle }} · {{ task.projectId }} · {{ devices[task.deviceSource] }}</div>
+            <div v-if="task.error" class="error-line">{{ task.error }}{{ task.blocked ? '，已暂停自动重试' : '' }}</div>
+          </div>
+          <span v-if="saving.has(task.operationId)" class="tiny">上传中…</span>
+          <template v-else>
+            <span v-if="status === '离线'" class="tiny">等待联网</span>
+            <button v-else class="mini-link" @click="send(task)">重试上传</button>
+            <button class="mini-link remove" @click="discardTransfer(task)">移除</button>
+          </template>
+        </div>
+      </div>
+    </section>
+
     <div class="capture-grid">
       <section class="glass card-pad capture-card reveal d2">
         <div class="section-head">
           <div class="sh-title">板书照片</div>
-          <span class="chip cyan"><Camera :size="11" /> 手机拍摄</span>
+          <span class="chip cyan"><Camera :size="11" /> {{ devices[device] }}采集</span>
           <div class="sh-right tiny dim">长边压到 1600px 再传</div>
         </div>
 
@@ -585,6 +744,10 @@ onUnmounted(() => {
           </template>
           <template v-else-if="photoState === 'uploading'">
             <span class="tiny dim">正在传到 {{ TRACELAB_BASE }} …</span>
+          </template>
+          <template v-else-if="photoState === 'queued'">
+            <span class="tiny">查看上方本机待传队列</span>
+            <button class="btn-ghost" @click="cancelPhoto">再传一张</button>
           </template>
           <template v-else-if="photoState === 'error'">
             <button class="btn-ghost" @click="cancelPhoto">取消</button>
@@ -663,6 +826,10 @@ onUnmounted(() => {
           <template v-else-if="audioState === 'uploading'">
             <span class="tiny dim">正在上传录音…</span>
           </template>
+          <template v-else-if="audioState === 'queued'">
+            <span class="tiny">查看上方本机待传队列</span>
+            <button class="btn-ghost" @click="cancelAudio">再录一段</button>
+          </template>
           <template v-else-if="audioState === 'error'">
             <button class="btn-ghost" @click="cancelAudio">取消</button>
             <button class="btn-primary" :disabled="!projectId" @click="uploadAudio">重试上传</button>
@@ -686,7 +853,7 @@ onUnmounted(() => {
       </div>
 
       <div v-if="!projectId" class="empty-inline">先在上方选一个项目</div>
-      <div v-else-if="dataLoading" class="empty-inline">正在读取这个项目的素材…</div>
+      <div v-else-if="dataLoading && !assets.length" class="empty-inline">正在读取这个项目的素材…</div>
       <div v-else-if="!assets.length" class="empty-inline">
         这个项目还没有素材。上传的板书和录音会出现在这里，刷新页面也不会丢。
       </div>
@@ -694,8 +861,9 @@ onUnmounted(() => {
         <div class="asset-col">
           <div class="col-title">板书与图片 <span class="dim">{{ imageAssets.length }}</span></div>
           <div v-if="imageAssets.length" class="photo-grid">
-            <a
-              v-for="item in imageAssets" :key="item.asset_id" class="photo-item"
+            <div v-for="item in imageAssets" :key="item.asset_id" class="photo-entry"
+              :id="'focus-' + item.asset_id" :class="{ 'handoff-focus': activeFocus === item.asset_id }">
+            <a class="photo-item"
               :href="assetUrl(item.file_url)" target="_blank" rel="noreferrer"
             >
               <img :src="assetUrl(item.file_url)" :alt="item.asset_id" loading="lazy" />
@@ -704,6 +872,8 @@ onUnmounted(() => {
                 <span class="tiny dim">{{ formatDate(item.created_at) }}</span>
               </div>
             </a>
+            <SendToDevice :device="device" :peers="peers" @send="handoff($event, 'asset', item.asset_id)" />
+            </div>
           </div>
           <div v-else class="col-empty tiny dim">还没有图片</div>
         </div>
@@ -711,7 +881,8 @@ onUnmounted(() => {
         <div class="asset-col">
           <div class="col-title">课堂录音 <span class="dim">{{ audioAssets.length }}</span></div>
           <div v-if="audioAssets.length" class="audio-list">
-            <div v-for="item in audioAssets" :key="item.asset_id" class="audio-item">
+            <div v-for="item in audioAssets" :key="item.asset_id" class="audio-item"
+              :id="'focus-' + item.asset_id" :class="{ 'handoff-focus': activeFocus === item.asset_id }">
               <audio :src="assetUrl(item.file_url)" controls preload="metadata" />
               <div class="audio-foot">
                 <span class="tiny dim">
@@ -719,6 +890,7 @@ onUnmounted(() => {
                 </span>
                 <span class="tiny dim mono">{{ formatDate(item.created_at) }}</span>
               </div>
+              <SendToDevice :device="device" :peers="peers" @send="handoff($event, 'asset', item.asset_id)" />
             </div>
           </div>
           <div v-else class="col-empty tiny dim">还没有录音</div>
@@ -737,7 +909,8 @@ onUnmounted(() => {
         还没有报错。在实验代码里接入 <code>tracelab_hook</code> 后运行一次出错脚本，这里会出现记录。
       </div>
       <div v-else class="trace-list">
-        <article v-for="item in traces" :key="item.trace_id" class="trace-item">
+        <article v-for="item in traces" :key="item.trace_id" class="trace-item"
+          :id="'focus-' + item.trace_id" :class="{ 'handoff-focus': activeFocus === item.trace_id }">
           <div class="trace-head">
             <span class="chip rose">{{ item.error_type }}</span>
             <span class="trace-time tiny dim">{{ formatDate(item.created_at) }}</span>
@@ -752,11 +925,12 @@ onUnmounted(() => {
             </span>
             <span class="tiny dim mono">{{ item.trace_id }}</span>
           </div>
+          <SendToDevice :device="device" :peers="peers" @send="handoff($event, 'trace', item.trace_id)" />
         </article>
       </div>
     </section>
 
-    <el-dialog v-model="createOpen" width="440px" append-to-body>
+    <el-dialog v-model="createOpen" width="min(440px, 94vw)" append-to-body>
       <template #header>
         <div class="dialog-head">
           <div class="sh-title">新建实验项目</div>
@@ -781,6 +955,42 @@ onUnmounted(() => {
 
 <style scoped>
 .capture-page { display: flex; flex-direction: column; gap: 18px; }
+.sync-panel { padding: 14px 20px; font-size: 13px; }
+.sync-row, .sync-title, .device-list, .device-list button, .transfer {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.sync-row { justify-content: space-between; }
+.sync-panel .tiny { color: var(--text-2); font-size: 12px; }
+.sync-title { color: var(--amber); }
+.sync-panel.live .sync-title { color: var(--mint); }
+.device-list { gap: 5px; }
+.device-list span { margin-right: 6px; }
+.device-list button, .mini-link {
+  background: transparent; color: var(--text-2); border: 1px solid transparent;
+  border-radius: 8px; padding: 7px 10px; font: inherit; cursor: pointer; gap: 5px;
+}
+.device-list button:hover { background: var(--cyan-soft); }
+.device-list button[aria-pressed=true] { color: var(--cyan); border-color: var(--line-strong); background: var(--cyan-soft); }
+.device-list i { width: 5px; height: 5px; background: var(--mint); border-radius: 50%; }
+.mini-link { padding: 6px 3px; color: var(--cyan); white-space: nowrap; }
+.mini-link:hover { text-decoration: underline; }
+.remove { color: var(--text-2); }
+.outbox, .transfer, .notice { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+.transfer-info { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.outbox b { color: var(--amber); }
+.notice { color: var(--cyan); }
+.photo-entry { min-width: 0; border-radius: 12px; }
+.handoff-focus { outline: 2px solid var(--cyan); outline-offset: 3px; background: var(--cyan-soft); scroll-margin: 20px; }
+.trace-head { flex-wrap: wrap; }
+.trace-vars .chip, .trace-head .chip, .audio-meta, .proj-meta, .audio-foot { overflow-wrap: anywhere; white-space: normal; }
+@media (max-width: 760px) {
+  .sync-panel { padding: 13px 14px; }
+  .device-list { width:100%; justify-content: space-between; gap: 1px; }
+  .device-list button { padding: 9px 6px; }
+  .device-list span { margin: 0; }
+  .offline-bar { flex-wrap: wrap; }
+  .offline-text { flex: 1 1 160px; }
+}
 
 .offline-bar {
   display: flex; align-items: center; gap: 12px;

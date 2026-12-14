@@ -37,6 +37,23 @@ class StudyAsset(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
 
 
+class PendingUploadCleanup(Base):
+    """与项目删除一起提交，文件被占用或服务重启时仍可继续清理。"""
+    __tablename__ = "pending_upload_cleanup"
+
+    project_id: Mapped[str] = mapped_column(String(48), primary_key=True)
+
+
+class UploadReceipt(Base):
+    """跨重启的上传回执，独立建表以兼容已有的 study_assets。"""
+    __tablename__ = "upload_receipts"
+
+    project_id: Mapped[str] = mapped_column(String(48), primary_key=True)
+    operation_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    asset_id: Mapped[str] = mapped_column(String(48), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 class ErrorTrace(Base):
     __tablename__ = "error_traces"
 

@@ -1,7 +1,6 @@
-# TraceLab × 知序：本地运行与联调（M1～M3）
+# TraceLab × 知序本地运行与联调（M1～M4）
 
-这一轮把「实验采集」链路跑通了：知序里选项目 → 手机拍板书 / 录课堂音 → 传到 FastAPI + SQLite →
-电脑端 Python/Jupyter 钩子上报真实报错 → 同一项目下刷新仍在。
+在知序中选择实验项目，手机上传板书和录音，电脑端 Python/Jupyter 钩子上报真实报错，同项目的其他窗口自动更新。M4 增加跨端定位、自动重连和离线待传。详见 [三端同步与验收](./docs/M4_三端同步与验收.md)。
 
 | 位置 | 内容 |
 | --- | --- |
@@ -80,6 +79,7 @@ npm.cmd run dev
 | M2 钩子自检（29 项） | `.venv\Scripts\python.exe ..\sdk\tests\verify_m2.py`（在 `backend/`） | 无需真实后端，脚本自带假服务端 |
 | M2 真实 Jupyter 回归（10 项） | `.venv\Scripts\python.exe ..\sdk\tests\verify_jupyter.py`（在 `backend/`） | 后端已启动，已安装开发依赖 |
 | 浏览器全链路（19 项） | `npm.cmd test`（在 `tracelab/tests/`） | 后端 8000 + 前端 5173 |
+| M4 三端专项与旧版回归 | `.venv\Scripts\python.exe ..\tests\run_m4.py --full`（在 `backend/`） | 已装开发、前端和浏览器测试依赖，自动启动临时服务 |
 | 项目隔离与读写（13 项） | `.venv\Scripts\python.exe tests\verify_isolation.py --project-id proj_xxx`（在 `backend/`） | 使用浏览器测试输出的项目 ID |
 
 首次运行浏览器测试前，在仓库根目录执行以下命令。测试会新建项目并上传登录页截图与合成音频，建议使用独立的测试数据目录。
@@ -93,6 +93,8 @@ npx.cmd playwright install chromium
 自定义端口时，设置 `ZHIXU_URL` 为前端地址、`TRACELAB_SERVER_URL` 为后端地址，确保与前端的 `VITE_TRACELAB_API_BASE` 一致。可用 `TRACELAB_PYTHON` 指定 Python 解释器。
 
 ## 五、本轮接口
+
+WebSocket 地址为 `/ws/{project_id}?device=phone|tablet|pc`。房间只在单进程内共享。事件与上传幂等约定详见 [接口契约第四节](../API_SPEC.md)。
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
@@ -112,10 +114,10 @@ npx.cmd playwright install chromium
 
 ## 六、留给后续模块的接入点
 
-- **M4 WebSocket**：新增 `app/routers/ws.py`，在 `main.py` 里 `include_router`；素材落库后广播 `ASSET_ADDED`、异常落库后广播 `ERROR_CAPTURED`。
+- **M4 WebSocket** 已接入。后续在 M7 纠偏提交成功后调用 `app.routers.ws.broadcast` 发布 `ASSET_CORRECTED`，前端已监听此事件。
 - **M6 视觉识别 / 检索 / L1~L3**：`app/services/uploads.py` 的 `save_upload()` 之后接识别；`app/routers/traces.py` 的 `capture_trace()` 之后接检索与提示生成，把 `matched_concept`、`evidence_ids`、`hint_*` 填上。
 - **M5 控制台与报告**：`GET /projects/{project_id}/report` 尚未实现，可从 `experiments`、`traces`、`assets` 三个读取接口聚合。
 - **M7 平板纠偏 / 埋雷**：`PATCH /assets/{asset_id}/correct` 与 `review_challenges` 表已预留，接口未实现。
 - **M8 埋点**：`telemetry_logs` 表已建，中间件未写，可在 `main.py` 挂 `middleware/telemetry.py`。
 
-数据库本次已建好全部六张表（含 `review_challenges`、`telemetry_logs`），后续模块不用再改表结构。
+除原有六张表（含 `review_challenges`、`telemetry_logs`）外，M4 增加 `upload_receipts` 存放上传回执，启动时自动创建。

@@ -1,14 +1,14 @@
-import shutil
 import uuid
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from .. import config
-from ..database import get_db
+from ..database import get_db, get_for_update
 from ..errors import RESOURCE_NOT_FOUND, ApiError
-from ..models import ErrorTrace, ExperimentLog, Project, StudyAsset
+from ..models import ErrorTrace, ExperimentLog, PendingUploadCleanup, Project, ReviewChallenge, StudyAsset, UploadReceipt
+from ..services.cleanup import try_cleanup
+from .ws import close_project
 from ..schemas import ProjectCreate
 from ..serializers import envelope, to_project
 from ..services.projects import require_project
@@ -70,15 +70,18 @@ def get_project(project_id: str, db: Session = Depends(get_db)):
 
 
 @router.delete("/{project_id}")
-def delete_project(project_id: str, db: Session = Depends(get_db)):
+def delete_project(project_id: str, background: BackgroundTasks, db: Session = Depends(get_db)):
     # SQLite 默认不开外键级联，子表手动清，避免留下无主记录
-    project = db.get(Project, project_id)
+    project = get_for_update(db, Project, project_id)
     if project is None:
         raise ApiError(f"项目 {project_id} 不存在", code=RESOURCE_NOT_FOUND, status_code=404)
 
-    for model in (StudyAsset, ErrorTrace, ExperimentLog):
+    for model in (ReviewChallenge, UploadReceipt, StudyAsset, ErrorTrace, ExperimentLog):
         db.execute(delete(model).where(model.project_id == project_id))
+    db.add(PendingUploadCleanup(project_id=project_id))
     db.delete(project)
     db.commit()
-    shutil.rmtree(config.UPLOAD_DIR / project_id, ignore_errors=True)
+    background.add_task(close_project, project_id)
+    if not try_cleanup(project_id):
+        return envelope({"project_id": project_id, "cleanup_pending": True}, "项目已删除，文件清理将在后台重试")
     return envelope({"project_id": project_id}, "项目及关联记录已删除")

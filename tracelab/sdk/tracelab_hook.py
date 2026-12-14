@@ -16,6 +16,7 @@ import functools
 import inspect
 import json
 import linecache
+import math
 import os
 import re
 import sys
@@ -251,6 +252,9 @@ def _post(path: str, payload: dict[str, Any]) -> bool:
         if response.status_code >= 400 and _settings.verbose:
             print(f"[tracelab] 上报被拒绝 {response.status_code}: {response.text[:200]}", file=sys.stderr)
         return response.ok
+    except requests.exceptions.InvalidJSONError:
+        print("[tracelab] 数据无法编码为 JSON，本次未上报，请检查指标格式", file=sys.stderr)
+        return False
     except Exception as exc:  # 后端没起、断网、超时都走这里，绝不能抛出去
         if _settings.verbose:
             print(f"[tracelab] 连不上 {url}，原始异常不受影响（{exc.__class__.__name__}）", file=sys.stderr)
@@ -410,9 +414,27 @@ def _scalar_or_none(value: Any) -> Any:
 
 def _json_safe(value: Any) -> Any:
     try:
-        json.dumps(value)
+        json.dumps(value, allow_nan=False)
         return value
-    except (TypeError, ValueError):
+    except ValueError:
+        # 训练发散时保留其他指标和实验记录，不把缺失值当作零。
+        def clean(item):
+            if isinstance(item, float) and not math.isfinite(item):
+                return None
+            if isinstance(item, dict):
+                return {key: clean(v) for key, v in item.items()}
+            if isinstance(item, (list, tuple)):
+                return [clean(v) for v in item]
+            return item
+
+        try:
+            normalized = clean(value)
+            json.dumps(normalized, allow_nan=False)
+        except (TypeError, ValueError, RecursionError):
+            return {key: str(item)[:120] for key, item in dict(value).items()}
+        print("[tracelab] 实验参数或指标含 NaN/Infinity，已用 null 表示，其他字段保留", file=sys.stderr)
+        return normalized
+    except TypeError:
         return {key: str(item)[:120] for key, item in dict(value).items()}
 
 

@@ -1,15 +1,19 @@
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 from sqlalchemy import text
 
 from . import config
 from .database import init_db, SessionLocal
 from .errors import register_error_handlers
-from .routers import assets, experiments, projects, traces
+from .models import StudyAsset
+from .services.cleanup import cleanup_loop
+from .routers import assets, experiments, projects, traces, ws
 from .serializers import envelope
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -20,7 +24,13 @@ API_VERSION = "0.1.0"
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
-    yield
+    worker = asyncio.create_task(cleanup_loop())
+    try:
+        yield
+    finally:
+        worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await worker
 
 
 app = FastAPI(
@@ -40,12 +50,20 @@ app.add_middleware(
 
 register_error_handlers(app)
 
-for router in (projects.router, assets.router, traces.router, experiments.router):
+for router in (projects.router, assets.router, traces.router, experiments.router, ws.router):
     app.include_router(router)
 
-# 仅公开上传的素材，数据库和数据目录中的其他文件必须留在静态服务之外。
-config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-app.mount("/static/uploads", StaticFiles(directory=str(config.UPLOAD_DIR)), name="uploads")
+@app.api_route("/static/uploads/{project_id}/{filename}", methods=["GET", "HEAD"], include_in_schema=False)
+def uploaded_file(project_id: str, filename: str):
+    # 被占用的文件可能尚未物理删除，只有仍在库中的素材可以下载。
+    with SessionLocal() as db:
+        asset = db.get(StudyAsset, Path(filename).stem)
+        if not asset or asset.project_id != project_id or asset.file_path != f"uploads/{project_id}/{filename}":
+            raise HTTPException(status_code=404)
+        path = (config.DATA_DIR / asset.file_path).resolve()
+    if not path.is_relative_to(config.UPLOAD_DIR.resolve()) or not path.is_file():
+        raise HTTPException(status_code=404)
+    return FileResponse(path)
 
 
 @app.get("/", include_in_schema=False)

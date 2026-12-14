@@ -1,8 +1,10 @@
 import logging
+import sqlite3
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 
 logger = logging.getLogger("tracelab.api")
 
@@ -42,6 +44,15 @@ def _describe_validation_error(error: dict) -> str:
 
 
 def register_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(OperationalError)
+    async def _database_error(request: Request, exc: OperationalError) -> JSONResponse:
+        if isinstance(exc.orig, sqlite3.Error) and (getattr(exc.orig, "sqlite_errorcode", 0) or 0) & 255 in (
+            sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED
+        ):
+            return JSONResponse(status_code=503, headers={"Retry-After": "2"},
+                                content={"code": 50301, "message": "数据库繁忙，请稍后重试", "data": None})
+        return await _unhandled(request, exc)
+
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, exc: ApiError) -> JSONResponse:
         return JSONResponse(

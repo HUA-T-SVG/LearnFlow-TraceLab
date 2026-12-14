@@ -4,3 +4,4 @@ ipython
 ipykernel
 nbclient
 nbformat
+websockets>=14,<18

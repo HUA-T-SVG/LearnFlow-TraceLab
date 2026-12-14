@@ -74,10 +74,14 @@ function toError(error: unknown): TraceLabError {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
+  const controller = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(), 15000)
   try {
-    response = await fetch(`${TRACELAB_BASE}${path}`, init)
+    response = await fetch(`${TRACELAB_BASE}${path}`, { ...init, signal: controller.signal })
   } catch {
     throw new TraceLabError(`连不上实验服务 ${TRACELAB_BASE}，请确认后端已启动`)
+  } finally {
+    clearTimeout(timeout)
   }
 
   const body = (await response.json().catch(() => null)) as ApiEnvelope<T> | null
@@ -94,6 +98,7 @@ export function assetUrl(fileUrl: string): string {
 }
 
 export interface UploadPayload {
+  operationId?: string
   projectId: string
   deviceSource: 'phone' | 'tablet' | 'pc'
   assetType: 'blackboard_photo' | 'audio_clip' | 'handwriting' | 'slide_page'
@@ -105,6 +110,7 @@ export interface UploadPayload {
 export function uploadAsset(payload: UploadPayload, onProgress?: (percent: number) => void): Promise<TraceLabAsset> {
   return new Promise((resolve, reject) => {
     const form = new FormData()
+    if (payload.operationId !== undefined) form.append('operation_id', payload.operationId)
     form.append('project_id', payload.projectId)
     form.append('device_source', payload.deviceSource)
     form.append('asset_type', payload.assetType)
@@ -113,6 +119,7 @@ export function uploadAsset(payload: UploadPayload, onProgress?: (percent: numbe
 
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${TRACELAB_BASE}/api/v1/assets/upload`)
+    xhr.timeout = 120000
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100))
     }
@@ -136,7 +143,9 @@ export function uploadAsset(payload: UploadPayload, onProgress?: (percent: numbe
 }
 
 export const tracelabApi = {
-  listProjects: () => request<{ total: number; projects: TraceLabProject[] }>('/api/v1/projects'),
+  listProjects: (offset = 0) => request<{ total: number; projects: TraceLabProject[] }>(`/api/v1/projects?limit=100&offset=${offset}`),
+
+  getProject: (id: string) => request<TraceLabProject>('/api/v1/projects/' + encodeURIComponent(id)),
 
   createProject: (payload: { title: string; course_name: string; description?: string }) =>
     request<TraceLabProject>('/api/v1/projects', {
@@ -145,11 +154,11 @@ export const tracelabApi = {
       body: JSON.stringify(payload)
     }),
 
-  listAssets: (projectId: string) =>
-    request<{ total: number; assets: TraceLabAsset[] }>(`/api/v1/projects/${encodeURIComponent(projectId)}/assets`),
+  listAssets: (projectId: string, offset = 0) =>
+    request<{ total: number; assets: TraceLabAsset[] }>(`/api/v1/projects/${encodeURIComponent(projectId)}/assets?limit=100&offset=${offset}`),
 
-  listTraces: (projectId: string) =>
-    request<{ total: number; traces: TraceLabTrace[] }>(`/api/v1/projects/${encodeURIComponent(projectId)}/traces`)
+  listTraces: (projectId: string, offset = 0) =>
+    request<{ total: number; traces: TraceLabTrace[] }>(`/api/v1/projects/${encodeURIComponent(projectId)}/traces?limit=100&offset=${offset}`)
 }
 
 export { toError }

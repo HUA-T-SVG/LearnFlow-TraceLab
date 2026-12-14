@@ -1,3 +1,5 @@
+import hashlib
+import tempfile
 from pathlib import Path
 
 from fastapi import UploadFile
@@ -74,16 +76,16 @@ def _suffix_for(upload: UploadFile, expected_kind: str) -> str:
     return suffix
 
 
-def save_upload(upload: UploadFile, project_id: str, asset_id: str, expected_kind: str) -> str:
+def stage_upload(upload: UploadFile, expected_kind: str) -> tuple[Path, str, "hashlib._Hash"]:
     suffix = _suffix_for(upload, expected_kind)
-    folder = config.UPLOAD_DIR / project_id
-    folder.mkdir(parents=True, exist_ok=True)
-    dest = folder / f"{asset_id}{suffix}"
+    digest = hashlib.sha256()
+    staged = tempfile.NamedTemporaryFile(dir=config.DATA_DIR, prefix="upload-", suffix=".tmp", delete=False)
+    dest = Path(staged.name)
     limit = config.MAX_UPLOAD_MB * 1024 * 1024
     written = 0
 
     try:
-        with dest.open("wb") as out:
+        with staged as out:
             while chunk := upload.file.read(1024 * 1024):
                 written += len(chunk)
                 if written > limit:
@@ -92,8 +94,9 @@ def save_upload(upload: UploadFile, project_id: str, asset_id: str, expected_kin
                         code=FILE_TOO_LARGE,
                         status_code=413,
                     )
+                digest.update(chunk)
                 out.write(chunk)
-    except ApiError:
+    except Exception:
         dest.unlink(missing_ok=True)
         raise
     finally:
@@ -103,4 +106,4 @@ def save_upload(upload: UploadFile, project_id: str, asset_id: str, expected_kin
         dest.unlink(missing_ok=True)
         raise ApiError("上传的文件是空的，请重新选择")
 
-    return f"uploads/{project_id}/{dest.name}"
+    return dest, suffix, digest

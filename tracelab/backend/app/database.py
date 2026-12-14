@@ -12,6 +12,14 @@ engine = create_engine(config.DATABASE_URL, connect_args=_connect_args, future=T
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
+def get_for_update(db: Session, model, key: str):
+    """作为写事务的首次查询，在判断记录存在前取得锁，持有到提交或回滚。"""
+    if db.get_bind().dialect.name == "sqlite":
+        # SQLite 忽略 FOR UPDATE，默认延迟事务会让删除插入到检查和写入之间。
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    return db.get(model, key, with_for_update=True)
+
+
 class Base(DeclarativeBase):
     pass
 

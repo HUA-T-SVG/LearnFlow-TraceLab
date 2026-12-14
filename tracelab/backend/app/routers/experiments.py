@@ -1,39 +1,34 @@
-import json
 import uuid
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import ExperimentLog
 from ..schemas import ExperimentLogCreate
-from ..serializers import envelope, to_experiment
+from ..serializers import envelope, json_text, to_experiment
 from ..services.projects import require_project
+from .ws import broadcast
 
 router = APIRouter(prefix="/api/v1", tags=["experiments"])
 
 
-def _json_text(value) -> str:
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-
-
 @router.post("/experiments/log")
-def log_experiment(payload: ExperimentLogCreate, db: Session = Depends(get_db)):
-    require_project(db, payload.project_id)
-
+def log_experiment(payload: ExperimentLogCreate, background: BackgroundTasks, db: Session = Depends(get_db)):
     log = ExperimentLog(
         id=f"exp_{uuid.uuid4().hex[:10]}",
         project_id=payload.project_id,
         run_name=payload.run_name,
-        hyperparams=_json_text(payload.hyperparams),
-        metrics=_json_text(payload.metrics),
+        hyperparams=json_text(payload.hyperparams),
+        metrics=json_text(payload.metrics),
         hypothesis_note=payload.hypothesis_note,
-        linked_asset_ids=_json_text(payload.linked_asset_ids),
+        linked_asset_ids=json_text(payload.linked_asset_ids),
     )
+    require_project(db, payload.project_id, for_write=True)
     db.add(log)
     db.commit()
-    db.refresh(log)
+    background.add_task(broadcast, log.project_id, "EXPERIMENT_LOGGED", {"experiment_id": log.id}, "pc")
     return envelope(to_experiment(log), "实验记录已保存")
 
 

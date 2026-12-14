@@ -10,7 +10,6 @@ import json
 import subprocess
 import sys
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -110,11 +109,30 @@ def main() -> int:
         str(privacy_payload.get("tensor_summary")),
     )
 
-    started = time.perf_counter()
     offline = run_demo("http://127.0.0.1:9", "shape")
-    elapsed = time.perf_counter() - started
     check("后端断开时脚本异常仍完整显示", offline.returncode == 1 and "ValueError" in offline.stderr, offline.stderr[-300:])
-    check("断开时有等待上限（<6s）", elapsed < 6, f"{elapsed:.2f}s")
+
+    # 只测 SDK 上报，排除解释器启动、numpy 与 IPython 加载时间。
+    timed = run_inline("""
+import time, requests, tracelab_hook as hook
+hook.init("proj_verify", server_url="http://127.0.0.1:9", dry_run=False)
+started = time.perf_counter()
+sent = hook._post("/api/v1/traces/capture", {"project_id": "proj_verify"})
+print(time.perf_counter() - started)
+assert not sent
+""", timeout=30)
+    elapsed = float(timed.stdout.strip().splitlines()[-1]) if timed.returncode == 0 else float("inf")
+    check("断开时上报等待有上限（<6s）", elapsed < 6, f"{elapsed:.2f}s {timed.stderr[-200:]}")
+
+    _received.clear()
+    bad_metrics = run_inline(f"""
+import tracelab_hook as hook
+hook.init("proj_verify", server_url={base!r})
+assert hook.log_experiment("bad", metrics={{"loss": [float("nan"), float("inf"), 0.5]}})
+""")
+    check("非有限指标明确提示并保留其余实验数据",
+          bad_metrics.returncode == 0 and "null" in bad_metrics.stderr and len(_received) == 1
+          and _received[0]["payload"]["metrics"]["loss"] == [None, None, 0.5], bad_metrics.stderr[-300:])
 
     _received.clear()
     ipython_code = f"""
