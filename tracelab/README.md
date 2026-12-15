@@ -1,4 +1,6 @@
-# TraceLab × 知序本地运行与联调（M1～M4）
+# TraceLab × 知序本地运行与联调（M1～M5）
+
+M5 入口为 `/#/workbench`，也可以在「实验采集」中选好项目后点击「实验工作台」。[工作台演示与验收](./docs/M5_工作台与验收.md) 包含项目准备、交互步骤和测试命令。
 
 在知序中选择实验项目，手机上传板书和录音，电脑端 Python/Jupyter 钩子上报真实报错，同项目的其他窗口自动更新。M4 增加跨端定位、自动重连和离线待传。详见 [三端同步与验收](./docs/M4_三端同步与验收.md)。
 
@@ -109,15 +111,17 @@ WebSocket 地址为 `/ws/{project_id}?device=phone|tablet|pc`。房间只在单�
 | PATCH | `/api/v1/traces/{trace_id}/resolve` | 标记已独立修复 |
 | POST | `/api/v1/experiments/log` | 记录超参与指标 |
 | GET | `/api/v1/projects/{project_id}/experiments` | 按项目读实验记录 |
+| GET | `/api/v1/projects/{project_id}/workbench` | 工作台时间线、证据和统计 |
+| PUT / DELETE | `/api/v1/projects/{project_id}/records/{record_id}/evidence/{asset_id}` | 关联、标记或解除课堂依据 |
+| GET | `/api/v1/projects/{project_id}/report` | Markdown 实验报告、统计 |
 
 统一响应 `{"code": 0, "message": "ok", "data": ...}`；错误码见 `API_SPEC.md` 第三节开头。
 
 ## 六、留给后续模块的接入点
 
 - **M4 WebSocket** 已接入。后续在 M7 纠偏提交成功后调用 `app.routers.ws.broadcast` 发布 `ASSET_CORRECTED`，前端已监听此事件。
-- **M6 视觉识别 / 检索 / L1~L3**：`app/services/uploads.py` 的 `save_upload()` 之后接识别；`app/routers/traces.py` 的 `capture_trace()` 之后接检索与提示生成，把 `matched_concept`、`evidence_ids`、`hint_*` 填上。
-- **M5 控制台与报告**：`GET /projects/{project_id}/report` 尚未实现，可从 `experiments`、`traces`、`assets` 三个读取接口聚合。
+- **M6 视觉识别 / 检索 / L1~L3** 在上传或异常事务提交后接入，避免在写锁内等待模型。保留手动关联与定位数据，并区分模型生成的建议和学生已确认的证据。
 - **M7 平板纠偏 / 埋雷**：`PATCH /assets/{asset_id}/correct` 与 `review_challenges` 表已预留，接口未实现。
 - **M8 埋点**：`telemetry_logs` 表已建，中间件未写，可在 `main.py` 挂 `middleware/telemetry.py`。
 
-除原有六张表（含 `review_challenges`、`telemetry_logs`）外，M4 增加 `upload_receipts` 存放上传回执，启动时自动创建。
+M4 增加 `upload_receipts` 和 `pending_upload_cleanup`，M5 增加 `evidence_marks`。服务启动时自动创建缺少的表。

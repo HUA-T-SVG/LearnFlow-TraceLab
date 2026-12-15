@@ -12,6 +12,7 @@ import CitationDrawer from '@/components/CitationDrawer.vue'
 import { useAppStore } from '@/stores/app'
 import { masteryColor, masteryLabel } from '@/engine/localAi'
 import { useEChart, chartTooltip } from '@/utils/chart'
+import type { EChartsOption, GraphSeriesOption } from 'echarts'
 import type { Citation, KnowledgePoint } from '@/types'
 import { pct } from '@/utils/format'
 
@@ -97,7 +98,7 @@ function nodeColor(k: KnowledgePoint) {
   return masteryColor(k.mastery)
 }
 
-function buildOption() {
+function buildOption(): EChartsOption {
   const nodes = visibleKps.value.map(k => ({
     id: k.id,
     name: k.name,
@@ -121,7 +122,7 @@ function buildOption() {
     data: k
   }))
 
-  const links = visibleEdges.value.map(e => ({
+  const links = visibleEdges.value.map<GraphSeriesOption['links'][number]>(e => ({
     source: e.from,
     target: e.to,
     lineStyle: {

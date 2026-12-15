@@ -70,7 +70,12 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--fixes-only", action="store_true", help="Only exercise M4 bug fixes")
     mode.add_argument("--full", action="store_true", help="Include M1-M3 regression")
+    mode.add_argument("--m5-only", action="store_true", help="Only check the workbench and reports")
+    parser.add_argument("--with-m5", action="store_true", help="Run M5 after the selected regression")
     args = parser.parse_args()
+    if args.with_m5 and args.fixes_only:
+        parser.error("--fixes-only cannot be combined with --with-m5")
+    check_m5 = args.m5_only or args.with_m5
     api_port, ui_port = port(), port()
     api = "http://127.0.0.1:" + api_port
     site = "http://127.0.0.1:" + ui_port
@@ -92,8 +97,16 @@ def main():
                    "--port", api_port, "--log-level", "warning"]
         ui_cmd = [NODE, VITE, "preview", "--host", "127.0.0.1", "--port", ui_port,
                   "--outDir", dist, "--strictPort"]
+        if check_m5:
+            with serve(api_cmd, BACKEND, api + "/api/v1/health"):
+                run(PYTHON, "tests/verify_m5.py")
         with serve(ui_cmd, FRONTEND, site):
             with serve(api_cmd, BACKEND, api + "/api/v1/health"):
+                if check_m5:
+                    run(PYTHON, "tests/verify_m5.py", "--after-restart")
+                if args.m5_only:
+                    run(NODE, "ui_m5.cjs", cwd=TESTS)
+                    return
                 run(PYTHON, "tests/verify_m4.py", "--fixes-only")
                 run(NODE, "ui_m4.cjs", "--fixes-only", cwd=TESTS)
                 if args.fixes_only:
@@ -112,6 +125,8 @@ def main():
                     run(PYTHON, "tests/verify_isolation.py", "--base-url", api, "--project-id", project_id)
             with serve(api_cmd, BACKEND, api + "/api/v1/health"):
                 run(PYTHON, "tests/verify_m4.py", "--after-restart")
+                if args.with_m5:
+                    run(NODE, "ui_m5.cjs", cwd=TESTS)
 
 
 if __name__ == "__main__":

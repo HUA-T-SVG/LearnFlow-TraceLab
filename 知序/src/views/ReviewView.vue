@@ -109,7 +109,7 @@ useEChart(trendEl, () => {
 }, () => stats.value)
 
 useEChart(masteryEl, () => {
-  const list = [...store.chapters].sort((a, b) => a.avg - b.avg)
+  const list = [...store.chapterMastery].sort((a, b) => a.avg - b.avg)
   return {
     tooltip: { ...chartTooltip, valueFormatter: (v: any) => `${v}%` },
     grid: { left: 78, right: 40, top: 8, bottom: 8 },

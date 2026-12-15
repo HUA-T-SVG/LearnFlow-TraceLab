@@ -71,9 +71,10 @@ def get_trace(trace_id: str, db: Session = Depends(get_db)):
 
 
 @router.patch("/traces/{trace_id}/resolve")
-def resolve_trace(trace_id: str, background: BackgroundTasks, db: Session = Depends(get_db)):
+def resolve_trace(trace_id: str, background: BackgroundTasks, db: Session = Depends(get_db),
+                  project_id: str | None = Query(None)):
     trace = get_for_update(db, ErrorTrace, trace_id)
-    if trace is None:
+    if trace is None or (project_id is not None and trace.project_id != project_id):
         raise ApiError(f"报错记录 {trace_id} 不存在", code=RESOURCE_NOT_FOUND, status_code=404)
     trace.is_resolved = True
     db.commit()

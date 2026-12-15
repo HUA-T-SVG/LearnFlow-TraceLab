@@ -66,6 +66,12 @@ const router = createRouter({
       meta: { title: '实验采集', sub: 'Experiment Capture', eyebrow: 'EXPERIMENT CAPTURE' }
     },
     {
+      path: '/workbench',
+      name: 'workbench',
+      component: () => import('@/views/WorkbenchView.vue'),
+      meta: { title: '实验工作台', sub: 'TraceLab', eyebrow: 'EXPERIMENT WORKBENCH' }
+    },
+    {
       path: '/lab',
       name: 'lab',
       component: () => import('@/views/LabView.vue'),

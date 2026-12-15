@@ -269,15 +269,20 @@ CREATE TABLE telemetry_logs (
 - **`PATCH /api/v1/traces/{trace_id}/resolve`** — 标记本次报错已独立修复（后续同类代码正常跑通时由 SDK 自动触发或手动确认）
 - **`GET /api/v1/projects/{project_id}/traces`** — 按项目读取异常（`limit`/`offset`），`data`: `{"total": 1, "traces": [...]}`
 - **`GET /api/v1/traces/{trace_id}`** — 单条异常详情
-- **M1 实际行为**：`capture` 落库异常类型、消息、脱敏代码片段与变量形状，`matched_concept` 为空、`unlocked_level = 1`、`evidences = []`、`hint_l2/l3` 为空；`GET /traces/{id}/hint` 属 M6，本轮未实现。
+- **当前行为**：`capture` 落库异常类型、消息、脱敏代码片段与变量形状。初始 `matched_concept` 为空、`unlocked_level = 1`、`evidence_ids = []`。异常创建、列表、详情、修复响应和工作台只返回已解锁的提示字段，未解锁的键不出现在响应中。报告不导出分级提示。工作台自查步骤不会修改后端解锁等级，`GET /traces/{id}/hint` 留给 M6。
 
 ### 3.4 实验日志与证据链报告导出（M2 + M5）
 - **`POST /api/v1/experiments/log`** — 记录一次调参运行
+  - 可选字段 `linked_asset_ids` 默认为空数组。接受素材 ID 字符串数组和旧客户端传入的 JSON 数组字符串，按首次出现顺序去重。格式非法、ID 为空或带首尾空白返回 HTTP 400 / 40001。素材不存在或属于其他项目返回 HTTP 404 / 40402，整条实验不写入。
   - Request: `{"project_id": "proj_01", "run_name": "exp_04", "hyperparams": {"lr": 0.001}, "metrics": {"val_acc": 0.912}, "hypothesis_note": "加入标准化后收敛更稳"}`
 - **`GET /api/v1/projects/{project_id}/report`** — 导出“推演—试错—指标”完整 Markdown 实验报告
   - Response `data`: `{"markdown": "# 实验报告证据链\n...", "stats": {"total_runs": 6, "resolved_errors": 4}}`
 - **`GET /api/v1/projects/{project_id}/experiments`** — 按项目读取实验记录，`data`: `{"total": 2, "experiments": [{"experiment_id": "exp_01", "run_name": "...", "hyperparams": {...}, "metrics": {...}, "created_at": "..."}]}`
-- **M1 实际行为**：实验参数与指标已真实落库并可回读；报告导出接口属 M5，本轮未实现。
+- **M5 实际行为**：报告按时间正序包含素材 ID、原文件相对路径、定位、报错和修复状态、实验参数、指标与相邻实验差值。统计包含 `total_runs`、`total_errors`、`resolved_errors`、`total_assets`。前端使用同一份 Markdown 下载和打印为 PDF。
+- `GET /api/v1/projects/{project_id}/workbench` 返回 `{project, stats, events}`。事件按创建时间倒序，含 `kind`（trace/run/asset）、`id`、`at` 和 `data`。报错与实验还含 `positions`，按素材 ID 索引。仅展示属于本项目的素材关联。
+- `PUT /api/v1/projects/{project_id}/records/{record_id}/evidence/{asset_id}` 关联报错或实验与素材。可省略请求体保留原标记，或传 `{"box":[0.1,0.2,0.8,0.9]}`（原图左、上、右、下的比例，范围 0～1）或 `{"seconds":12.5}`（音频内播放位置）。同一路径 DELETE 解除关联及其定位。记录或素材不属于此项目返回 404，类型不匹配或位置无效返回 400。有效变化提交后广播 `EVIDENCE_CHANGED`，只包含 `record_id`。
+- 工作台调用原有修复接口时携带 `?project_id=...` 以验证归属。旧客户端仍可省略参数。项目归属检查不能替代用户鉴权。
+- 历史关联字段无法解析为字符串数组时，关联和解除请求返回 HTTP 409 / 40902，避免覆盖原记录。管理员可参考 [M5 说明](./tracelab/docs/M5_工作台与验收.md) 在本地预览和修复单条记录。
 
 ### 3.5 “逆向埋雷”自测与红笔批改（M7）
 - **`POST /api/v1/reviews/generate`** — 根据历史高频错因生成 1 道“埋雷”推导/伪代码卡片

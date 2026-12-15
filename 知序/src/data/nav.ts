@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, LibraryBig, Network, MessagesSquare, ListChecks, Layers,
-  CalendarRange, LineChart, Users, Camera, FlaskConical, Route, Beaker
+  CalendarRange, LineChart, Users, Camera, FlaskConical, Route, Beaker, PanelsTopLeft
 } from 'lucide-vue-next'
 
 export interface NavItem {
@@ -28,6 +28,7 @@ export const navGroups: Array<{ label: string; items: NavItem[] }> = [
     label: '仿真实验',
     items: [
       { path: '/capture', label: '实验采集', desc: '选项目，上传板书与课堂录音', icon: Beaker },
+      { path: '/workbench', label: '实验工作台', desc: '溯源排错、对比实验和导出报告', icon: PanelsTopLeft },
       { path: '/lab', label: '408 实验室', desc: 'Cache、缺页、TCP 与 PV 可视化实验', icon: FlaskConical },
       { path: '/journey', label: '地址的旅程', desc: '跨四门课的交互式地址访问长图', icon: Route }
     ]

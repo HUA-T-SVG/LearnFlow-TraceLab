@@ -5,7 +5,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import ExperimentLog
+from ..errors import RESOURCE_NOT_FOUND, ApiError
+from ..models import ExperimentLog, StudyAsset
 from ..schemas import ExperimentLogCreate
 from ..serializers import envelope, json_text, to_experiment
 from ..services.projects import require_project
@@ -26,6 +27,13 @@ def log_experiment(payload: ExperimentLogCreate, background: BackgroundTasks, db
         linked_asset_ids=json_text(payload.linked_asset_ids),
     )
     require_project(db, payload.project_id, for_write=True)
+    # 在同一个事务内核对归属，跨项目和不存在的 ID 返回相同的错误。
+    for start in range(0, len(payload.linked_asset_ids), 500):
+        ids = payload.linked_asset_ids[start:start + 500]
+        count = db.scalar(select(func.count()).select_from(StudyAsset).where(
+            StudyAsset.project_id == payload.project_id, StudyAsset.id.in_(ids)))
+        if count != len(ids):
+            raise ApiError("当前项目中找不到指定的关联素材", code=RESOURCE_NOT_FOUND, status_code=404)
     db.add(log)
     db.commit()
     background.add_task(broadcast, log.project_id, "EXPERIMENT_LOGGED", {"experiment_id": log.id}, "pc")

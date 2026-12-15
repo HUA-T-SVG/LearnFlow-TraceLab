@@ -13,7 +13,7 @@ from .database import init_db, SessionLocal
 from .errors import register_error_handlers
 from .models import StudyAsset
 from .services.cleanup import cleanup_loop
-from .routers import assets, experiments, projects, traces, ws
+from .routers import assets, experiments, projects, traces, workbench, ws
 from .serializers import envelope
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -50,7 +50,7 @@ app.add_middleware(
 
 register_error_handlers(app)
 
-for router in (projects.router, assets.router, traces.router, experiments.router, ws.router):
+for router in (projects.router, assets.router, traces.router, experiments.router, workbench.router, ws.router):
     app.include_router(router)
 
 @app.api_route("/static/uploads/{project_id}/{filename}", methods=["GET", "HEAD"], include_in_schema=False)

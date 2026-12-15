@@ -122,7 +122,7 @@ export function useProjectRoom(
         // Subscribe before reading a fresh snapshot to close the reconnect gap.
         onConnect()
       } else if (event === 'PONG') lastPong = Date.now()
-      else if (['ASSET_ADDED','ASSET_CORRECTED','ERROR_CAPTURED','TRACE_RESOLVED','EXPERIMENT_LOGGED'].includes(event)) onChange()
+      else if (['ASSET_ADDED','ASSET_CORRECTED','ERROR_CAPTURED','TRACE_RESOLVED','EXPERIMENT_LOGGED','EVIDENCE_CHANGED'].includes(event)) onChange()
       else if (event === 'HANDOFF_FOCUS' && payload.target_device === device.value && isDevice(sender)
         && typeof payload.target_id === 'string' && payload.target_id) onFocus(payload.target_id, sender)
       else if (event === 'HANDOFF_RESULT' && isDevice(payload.target_device)

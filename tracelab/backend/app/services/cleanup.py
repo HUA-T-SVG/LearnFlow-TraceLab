@@ -36,6 +36,10 @@ def cleanup_project(project_id: str) -> bool:
 def try_cleanup(project_id: str) -> bool:
     try:
         return cleanup_project(project_id)
+    except PermissionError as exc:
+        logger.warning("项目 %s 的文件被占用或无权限，将自动重试（系统错误 %s）",
+                       project_id, getattr(exc, "winerror", None) or exc.errno)
+        return False
     except Exception:
         logger.warning("项目 %s 文件暂未清理，将自动重试", project_id, exc_info=True)
         return False

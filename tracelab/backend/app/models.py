@@ -90,6 +90,16 @@ class ExperimentLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
 
 
+class EvidenceMark(Base):
+    """同一份素材在不同记录中可以有不同的定位点。"""
+    __tablename__ = "evidence_marks"
+
+    project_id: Mapped[str] = mapped_column(String(48), ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    record_id: Mapped[str] = mapped_column(String(48), primary_key=True)
+    asset_id: Mapped[str] = mapped_column(String(48), primary_key=True)
+    position: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class ReviewChallenge(Base):
     """M7 的埋雷题表，先建好让后续模块不用改库。"""
 

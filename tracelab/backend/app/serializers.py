@@ -96,9 +96,11 @@ def to_trace(trace: ErrorTrace, with_hints: bool = True) -> dict[str, Any]:
         "created_at": iso_time(trace.created_at),
     }
     if with_hints:
-        item["hint_l1"] = trace.hint_l1
-        item["hint_l2"] = trace.hint_l2
-        item["hint_l3"] = trace.hint_l3
+        # 所有读取路径（含修复响应）共用同一解锁边界。
+        for level in (1, 2, 3):
+            if level <= trace.unlocked_level:
+                key = f"hint_l{level}"
+                item[key] = getattr(trace, key)
     return item
 
 

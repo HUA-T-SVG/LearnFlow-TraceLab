@@ -596,6 +596,9 @@ onUnmounted(() => {
       desc="在手机、平板和电脑上打开同一项目，实时查看素材和异常。点记录下方的「发到」可在另一台设备继续。"
     >
       <template #actions>
+        <button class="btn-ghost" :disabled="!projectId || projectLocked" @click="$router.push({ path: '/workbench', query: { project: projectId } })">
+          <Monitor :size="14" /> 实验工作台
+        </button>
         <button class="btn-ghost" :disabled="loadingProjects" @click="refreshAll">
           <RefreshCw :size="14" /> 刷新
         </button>

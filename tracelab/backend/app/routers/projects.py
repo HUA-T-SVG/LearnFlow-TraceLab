@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db, get_for_update
 from ..errors import RESOURCE_NOT_FOUND, ApiError
-from ..models import ErrorTrace, ExperimentLog, PendingUploadCleanup, Project, ReviewChallenge, StudyAsset, UploadReceipt
+from ..models import EvidenceMark, ErrorTrace, ExperimentLog, PendingUploadCleanup, Project, ReviewChallenge, StudyAsset, UploadReceipt
 from ..services.cleanup import try_cleanup
 from .ws import close_project
 from ..schemas import ProjectCreate
@@ -76,7 +76,7 @@ def delete_project(project_id: str, background: BackgroundTasks, db: Session = D
     if project is None:
         raise ApiError(f"项目 {project_id} 不存在", code=RESOURCE_NOT_FOUND, status_code=404)
 
-    for model in (ReviewChallenge, UploadReceipt, StudyAsset, ErrorTrace, ExperimentLog):
+    for model in (EvidenceMark, ReviewChallenge, UploadReceipt, StudyAsset, ErrorTrace, ExperimentLog):
         db.execute(delete(model).where(model.project_id == project_id))
     db.add(PendingUploadCleanup(project_id=project_id))
     db.delete(project)

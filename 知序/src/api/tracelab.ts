@@ -142,7 +142,33 @@ export function uploadAsset(payload: UploadPayload, onProgress?: (percent: numbe
   })
 }
 
+export interface ExperimentRun {
+  experiment_id: string
+  run_name: string
+  hyperparams: Record<string, unknown>
+  metrics: Record<string, unknown>
+  hypothesis_note: string
+  linked_asset_ids: string[]
+  created_at: string
+}
+export type EvidenceMark = {box:[number, number, number, number]} | {seconds:number}
+export type LabEvent = { id: string; at: string; positions?:Record<string,EvidenceMark> } & (
+  { kind: 'run'; data: ExperimentRun } |
+  { kind: 'trace'; data: TraceLabTrace } |
+  { kind: 'asset'; data: TraceLabAsset }
+)
+export type LabStats = { total_runs: number; total_errors: number; resolved_errors: number; total_assets: number }
+export interface LabSnapshot { project: TraceLabProject; events: LabEvent[]; stats: LabStats }
+const projectPath = (id: string) => '/api/v1/projects/' + encodeURIComponent(id)
+
 export const tracelabApi = {
+  workbench: (id: string) => request<LabSnapshot>(projectPath(id) + '/workbench'),
+  report: (id: string) => request<{ markdown: string; stats: LabStats }>(projectPath(id) + '/report'),
+  resolve: (id: string, project: string) => request<TraceLabTrace>('/api/v1/traces/' + encodeURIComponent(id) + '/resolve?project_id=' + encodeURIComponent(project), {method: 'PATCH'}),
+  evidence: (project: string, record: string, asset: string, attach: boolean, mark?:EvidenceMark) => request(
+    projectPath(project) + '/records/' + encodeURIComponent(record) + '/evidence/' + encodeURIComponent(asset),
+    {method: attach ? 'PUT' : 'DELETE', ...(mark ? {headers:{'Content-Type':'application/json'},body:JSON.stringify(mark)} : {})}),
+
   listProjects: (offset = 0) => request<{ total: number; projects: TraceLabProject[] }>(`/api/v1/projects?limit=100&offset=${offset}`),
 
   getProject: (id: string) => request<TraceLabProject>('/api/v1/projects/' + encodeURIComponent(id)),

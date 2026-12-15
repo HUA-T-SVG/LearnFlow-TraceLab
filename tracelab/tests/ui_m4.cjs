@@ -177,15 +177,24 @@ async function main() {
     await pc.getByText('同项目 3 个连接').waitFor()
     console.log('PASS automatic reconnect after socket loss without online event')
     // Let the server commit, then drop the first HTTP reply.
-    await phone.route('**/api/v1/assets/upload',async route=>{
+    const uploadUrl = '**/api/v1/assets/upload'
+    let committedId
+    await phone.route(uploadUrl,async route=>{
       const res = await route.fetch()
       assert.equal(res.status(),200)
+      committedId = (await res.json()).data.asset_id
       await route.abort()
     },{times:1})
     await audioInput.setInputFiles(audio)
+    const acknowledged = phone.waitForResponse(r => r.url()===base+'/assets/upload'
+      && r.request().method()==='POST' && r.status()===200 && !!committedId)
     await phone.getByRole('button',{name:'上传录音'}).click()
-    await phone.locator('.transfer .error-line').waitFor()
-    await phone.locator('.transfer').getByText('重试上传').click()
+    // 自动补传可能已移除按钮。检查和点击在同一浏览器任务内完成，两条路径都验证真实回执。
+    await Promise.race([phone.locator('.transfer .error-line').waitFor(), acknowledged])
+    await phone.locator('.transfer').getByText('重试上传').evaluateAll(buttons => buttons[0]?.click())
+    const retry = await (await acknowledged).json()
+    assert.ok(committedId)
+    assert.equal(retry.data.asset_id,committedId)
     await phone.locator('.transfer').waitFor({state:'detached'})
     await tablet.locator('.audio-item').nth(1).waitFor()
     assert.equal((await api('/projects/'+a.id+'/assets')).total,2)
