@@ -1,0 +1,116 @@
+"""M6.1 AI 模型配置/调用管理 与 M6.4-A 数据科学错误规则库。
+
+本包只提供独立服务层，不注册 FastAPI 路由、不读写数据库、不接入现有业务接口。
+"""
+
+from .client import (
+    AIHTTPResponse,
+    AIHTTPTransport,
+    AIClient,
+    UrllibHTTPTransport,
+    ai_availability,
+    generate_json,
+    generate_text,
+)
+from .config import (
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_MAX_TOKENS,
+    DEFAULT_PROVIDER,
+    DEFAULT_TEMPERATURE,
+    DEFAULT_TIMEOUT,
+    ENV_PREFIX,
+    PROVIDER_PRESETS,
+    SUPPORTED_PROVIDERS,
+    AIConfig,
+    load_config,
+)
+from .error_rules import (
+    RULES,
+    RULE_REGISTRY,
+    AnalysisStatus,
+    ConfidenceLevel,
+    ErrorCategory,
+    ErrorContext,
+    RuleAnalysis,
+    RuleDefinition,
+    RuleMatch,
+    RuleStatus,
+    analyze_error,
+    get_rule,
+    list_rules,
+)
+from .exceptions import (
+    AIAuthenticationError,
+    AIConfigurationError,
+    AICredentialEchoError,
+    AIError,
+    AIInvalidRequestError,
+    AIJSONFormatError,
+    AIModelUnavailableError,
+    AINetworkError,
+    AIOutputValidationError,
+    AIRateLimitError,
+    AIRequestError,
+    AIResponseFormatError,
+    AIServerError,
+    AITimeoutError,
+    AIUnexpectedError,
+)
+from .schemas import AIAvailability, AIMetadata, AIResponse, ChatMessage
+
+__all__ = [
+    # config
+    "ENV_PREFIX",
+    "DEFAULT_PROVIDER",
+    "DEFAULT_TIMEOUT",
+    "DEFAULT_MAX_RETRIES",
+    "DEFAULT_MAX_TOKENS",
+    "DEFAULT_TEMPERATURE",
+    "PROVIDER_PRESETS",
+    "SUPPORTED_PROVIDERS",
+    "AIConfig",
+    "load_config",
+    # schemas
+    "ChatMessage",
+    "AIMetadata",
+    "AIResponse",
+    "AIAvailability",
+    # client / transport
+    "AIHTTPResponse",
+    "AIHTTPTransport",
+    "UrllibHTTPTransport",
+    "AIClient",
+    "generate_text",
+    "generate_json",
+    "ai_availability",
+    # exceptions
+    "AIError",
+    "AIConfigurationError",
+    "AIModelUnavailableError",
+    "AIInvalidRequestError",
+    "AIAuthenticationError",
+    "AIRateLimitError",
+    "AINetworkError",
+    "AITimeoutError",
+    "AIServerError",
+    "AIRequestError",
+    "AIResponseFormatError",
+    "AICredentialEchoError",
+    "AIJSONFormatError",
+    "AIOutputValidationError",
+    "AIUnexpectedError",
+    # rules
+    "ConfidenceLevel",
+    "RuleStatus",
+    "AnalysisStatus",
+    "ErrorCategory",
+    "ErrorContext",
+    "RuleDefinition",
+    "RuleMatch",
+    "RuleAnalysis",
+    "RULES",
+    "RULE_REGISTRY",
+    "list_rules",
+    "get_rule",
+    "analyze_error",
+]
