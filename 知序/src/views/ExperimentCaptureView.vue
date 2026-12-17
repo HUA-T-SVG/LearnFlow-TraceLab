@@ -872,6 +872,8 @@ onUnmounted(() => {
               <img :src="assetUrl(item.file_url)" :alt="item.asset_id" loading="lazy" />
               <div class="photo-meta">
                 <span class="chip">{{ typeLabel(item.asset_type) }}</span>
+                <span v-if="item.recognition?.state==='running'" class="chip">识别中</span>
+                <span v-else-if="item.recognition?.state==='ready'" class="chip">已识别</span>
                 <span class="tiny dim">{{ formatDate(item.created_at) }}</span>
               </div>
             </a>

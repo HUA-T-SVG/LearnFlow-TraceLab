@@ -64,6 +64,8 @@ def to_project(project: Project, counts: dict[str, int] | None = None) -> dict[s
 
 
 def to_asset(asset: StudyAsset) -> dict[str, Any]:
+    from .services.recognition import describe
+    recognition = describe(asset)
     # 历史异常值不能进入 JSON 响应。沿用未提供时间戳时的默认值，不改动原记录。
     timestamp = asset.audio_timestamp_sec
     return {
@@ -74,7 +76,9 @@ def to_asset(asset: StudyAsset) -> dict[str, Any]:
         "file_url": asset_url(asset.file_path),
         "raw_content": asset.raw_content,
         "corrected_content": asset.corrected_content,
-        "confidence": asset.confidence if asset.confidence is not None and math.isfinite(asset.confidence) else 0.0,
+        "recognition": recognition,
+        "confidence": None if recognition and asset.recognition else (
+            asset.confidence if asset.confidence is not None and math.isfinite(asset.confidence) else 0.0),
         "uncertain_boxes": parse_json(asset.uncertain_boxes, []),
         "audio_timestamp_sec": timestamp if timestamp is not None and math.isfinite(timestamp) and timestamp >= 0 else 0.0,
         "created_at": iso_time(asset.created_at),

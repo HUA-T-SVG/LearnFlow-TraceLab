@@ -84,6 +84,7 @@ def main():
         for name in ["TRACELAB_DATABASE_URL", "TRACELAB_DB_PATH", "TEST_IMAGE", "TRACELAB_DRY_RUN"]:
             os.environ.pop(name, None)
         os.environ.update(
+            TRACELAB_VISION_MODE="off", TRACELAB_VISION_AUTO="0",
             TRACELAB_DATA_DIR=str(base / "data"), TRACELAB_CORS_ORIGINS=site,
             TRACELAB_SERVER_URL=api, VITE_TRACELAB_API_BASE=api, ZHIXU_URL=site,
             TRACELAB_SCREENSHOTS=str(base / "screenshots"), TRACELAB_PYTHON=PYTHON,

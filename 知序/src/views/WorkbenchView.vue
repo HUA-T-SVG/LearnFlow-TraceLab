@@ -12,6 +12,7 @@ import { type EvidenceMark, assetUrl, tracelabApi as api, TRACELAB_BASE, TraceLa
 import RunComparison from '@/components/RunComparison.vue'
 import ReportPreview from '@/components/ReportPreview.vue'
 import EvidenceMedia from '@/components/EvidenceMedia.vue'
+import BoardReading from '@/components/BoardReading.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -30,6 +31,8 @@ const writing = ref(false)
 const report = ref('')
 const level = ref(1)
 const detail = ref<HTMLElement>()
+const media = ref<InstanceType<typeof EvidenceMedia>>()
+let pendingCheck = 0
 let revision = 0
 let listRevision = 0
 let disposed = false
@@ -43,9 +46,13 @@ const time = (s: string) => s.slice(5,16).replace('T',' ')
 const title = (e: LabEvent) => e.kind === 'trace' ? e.data.error_type : e.kind === 'run' ? e.data.run_name : nameOf(e.data)
 const caption = (e: LabEvent) => e.kind === 'trace' ? e.data.error_message || e.id :
   e.kind === 'run' ? e.data.hypothesis_note || JSON.stringify(e.data.metrics) :
-  e.data.corrected_content || e.data.raw_content || e.id
+  e.data.corrected_content || e.data.recognition?.review_text || e.data.raw_content || e.id
 const events = computed(() => view.value?.events || [])
 const assets = computed(() => events.value.flatMap(e => e.kind === 'asset' ? [e.data] : []))
+watch(() => assets.value.some(a => a.recognition?.state === 'running'), pending => {
+  window.clearInterval(pendingCheck)
+  if (pending) pendingCheck = window.setInterval(schedule, 5000)
+})
 const runs = computed(() => events.value.flatMap(e => e.kind === 'run' ? [e.data] : []))
 const current = computed(() => events.value.find(e => e.id === selected.value))
 const trace = computed(() => current.value?.kind === 'trace' ? current.value.data : undefined)
@@ -190,7 +197,7 @@ async function action(kind: 'export' | 'resolve' | 'link', mark?:EvidenceMark) {
   finally { writing.value = false }
 }
 onMounted(() => { void loadList(); window.addEventListener('online',loadList) })
-onUnmounted(() => { disposed = true; clearTimeout(timer); window.removeEventListener('online',loadList) })
+onUnmounted(() => { disposed = true; clearTimeout(timer); clearInterval(pendingCheck); window.removeEventListener('online',loadList) })
 </script>
 
 <template>
@@ -277,8 +284,10 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); window.removeEventList
           <template v-else-if="current.kind==='asset'">
             <h2><Link2/> 素材溯源 <small>{{ selected }}</small></h2>
             <h3>{{ title(current) }}</h3>
-            <p class="muted">{{ time(current.at) }} · {{ current.data.device_source }}</p>
-            <p>{{ current.data.corrected_content || current.data.raw_content }}</p>
+            <p class="muted">{{ time(current.at) }} · {{ devices[current.data.device_source as keyof typeof devices] }}</p>
+            <BoardReading v-if="current.data.recognition" :key="current.id" :asset="current.data"
+              :info="current.data.recognition" @changed="schedule" @locate="media?.showRegion($event)"/>
+            <p v-else>{{ current.data.corrected_content || current.data.raw_content }}</p>
             <h3>引用这份素材的记录 · {{ related.length }}</h3>
             <p v-if="!related.length" class="muted">选择一条报错或实验，再将这份素材关联为依据。</p>
             <button v-for="item in related" :key="item.id" class="entry" @click="choose(item.id,true)">
@@ -290,10 +299,11 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); window.removeEventList
           <h2><Link2/> 原始依据 <small>{{ current?.kind==='asset' ? '素材浏览' : '已关联 '+links.length+' 份' }}</small></h2>
           <template v-if="evidence">
             <div class="row label"><b>{{ nameOf(evidence) }}</b><small>{{ time(evidence.created_at) }}</small></div>
-            <EvidenceMedia :key="selected+preview" :asset="evidence" :mark="current?.positions?.[preview]"
+            <EvidenceMedia ref="media" :key="selected+preview" :asset="evidence" :mark="current?.positions?.[preview]"
               :editable="current?.kind!=='asset' && !writing" @save="action('link',$event)"/>
             <div class="row meta"><span>{{ preview }}</span><span>{{ devices[evidence.device_source as keyof typeof devices] }}</span></div>
-            <p v-if="evidence.corrected_content || evidence.raw_content">{{ evidence.corrected_content || evidence.raw_content }}</p>
+            <button v-if="current?.kind!=='asset' && evidence.recognition" class="btn-ghost" @click="choose(preview,true)">查看板书识别</button>
+            <p v-else-if="!evidence.recognition && (evidence.corrected_content || evidence.raw_content)">{{ evidence.corrected_content || evidence.raw_content }}</p>
             <button v-if="current?.kind!=='asset'" class="attach" :class="{linked}" :disabled="writing" @click="action('link')">
               <component :is="linked ? Unlink : Link2" :size="15"/>{{ linked ? '已关联 · 解除关联' : '关联为当前记录的依据' }}
             </button>

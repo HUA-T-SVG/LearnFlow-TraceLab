@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
 
@@ -33,8 +33,28 @@ class StudyAsset(Base):
     corrected_content: Mapped[str] = mapped_column(Text, nullable=False, default="")
     confidence: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
     uncertain_boxes: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    recognition: Mapped["ImageRecognition | None"] = relationship(lazy="selectin", uselist=False)
     audio_timestamp_sec: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
+
+
+class ImageRecognition(Base):
+    """按素材保留识别回执。旧库启动时只新增表，原素材与人工标记保持不变。"""
+    __tablename__ = "image_recognitions"
+
+    asset_id: Mapped[str] = mapped_column(String(48), ForeignKey("study_assets.id", ondelete="CASCADE"), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(48), index=True)
+    digest: Mapped[str] = mapped_column(String(64), index=True)
+    ticket: Mapped[str] = mapped_column(String(32), index=True)
+    state: Mapped[str] = mapped_column(String(16))
+    mode: Mapped[str] = mapped_column(String(16))
+    started_at: Mapped[datetime] = mapped_column(DateTime)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str] = mapped_column(Text, default="")
+    regions: Mapped[str] = mapped_column(Text, default="[]")
+    review_text: Mapped[str] = mapped_column(Text, default="")
+    pages: Mapped[int] = mapped_column(Integer, default=0)
+    tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class PendingUploadCleanup(Base):

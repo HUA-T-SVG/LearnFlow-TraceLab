@@ -1045,11 +1045,12 @@ class M1M5CompatibilityTests(unittest.TestCase):
         self.assertFalse(any("ai" in path.lower() and path.startswith("/api/") for path in paths), paths)
         self.assertEqual(app.title, "TraceLab API")
 
-    def test_database_tables_unchanged(self):
+    def test_database_tables_include_image_recognition_receipts(self):
         from app.database import Base
         from app import models  # noqa: F401
 
         self.assertEqual(set(Base.metadata.tables), {
+            "image_recognitions",
             "projects", "study_assets", "pending_upload_cleanup", "upload_receipts",
             "error_traces", "experiment_logs", "evidence_marks", "review_challenges", "telemetry_logs",
         })

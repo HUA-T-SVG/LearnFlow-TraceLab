@@ -1,18 +1,22 @@
 import math
 import uuid
+from typing import Literal
+
+from pydantic import BaseModel, Field
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, Request, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..errors import ApiError
+from ..errors import ApiError, RESOURCE_NOT_FOUND
 from .. import config
 from ..models import StudyAsset, UploadReceipt
 from .ws import broadcast
-from ..serializers import envelope, to_asset
+from ..serializers import asset_url, envelope, to_asset
 from ..services.projects import require_project
 from ..services.uploads import ASSET_KINDS, check_asset_meta, stage_upload
+from ..services import recognition, vision
 
 router = APIRouter(prefix="/api/v1", tags=["assets"])
 
@@ -45,6 +49,7 @@ def upload_asset(
     db.rollback()
     asset_id = f"ast_{uuid.uuid4().hex[:10]}"
     staged, suffix, digest = stage_upload(file, ASSET_KINDS[asset_type])
+    image_digest = digest.hexdigest()
     file_path = f"uploads/{project_id}/{asset_id}{suffix}"
 
     asset = StudyAsset(
@@ -78,6 +83,10 @@ def upload_asset(
         saved.parent.mkdir(parents=True, exist_ok=True)
         staged.rename(saved)
         published = True
+        # 提交响应后先通知三端原图可用，再执行识别。
+        background.add_task(broadcast, project_id, "ASSET_ADDED",
+                            {"asset_id": asset_id, "file_url": asset_url(file_path)}, device_source)
+        recognition.reserve(db, asset, image_digest, background, automatic=True)
         db.commit()
     except Exception:
         if published:
@@ -86,11 +95,42 @@ def upload_asset(
         raise
     finally:
         staged.unlink(missing_ok=True)
-    # 视觉识别与转写属于 M6，本轮 raw_content / uncertain_boxes 先留空
     data = to_asset(asset)
-    background.add_task(broadcast, project_id, "ASSET_ADDED",
-                        {"asset_id": asset_id, "file_url": data["file_url"]}, device_source)
     return envelope(data, "素材已上传")
+
+
+class RecognitionRequest(BaseModel):
+    mode: Literal["ocr", "ocr_flash"]
+    ticket: str = Field(default="", max_length=32)
+
+
+@router.post("/projects/{project_id}/assets/{asset_id}/recognize")
+def recognize_asset(project_id: str, asset_id: str, payload: RecognitionRequest,
+                    background: BackgroundTasks, db: Session = Depends(get_db)):
+    def find():
+        asset = db.get(StudyAsset, asset_id)
+        if not asset or asset.project_id != project_id:
+            raise ApiError("当前项目没有该素材", code=RESOURCE_NOT_FOUND, status_code=404)
+        return asset
+
+    cfg = vision.settings()
+    if cfg.reason:
+        raise ApiError(cfg.reason, code=50302, status_code=503)
+    if cfg.mode != payload.mode:
+        raise ApiError("识别模式已变更，请刷新后确认", code=40903, status_code=409)
+    asset = find()
+    if asset.asset_type not in recognition.IMAGES:
+        raise ApiError("该素材不是图片")
+    digest = recognition.fingerprint(asset)
+    db.rollback()
+    require_project(db, project_id, for_write=True)
+    asset = find()
+    background.add_task(broadcast, project_id, "RECOGNITION_CHANGED", {"asset_id": asset_id})
+    recognition.reserve(db, asset, digest, background, ticket=payload.ticket)
+    db.flush()
+    data = to_asset(asset)
+    db.commit()
+    return envelope(data)
 
 
 @router.get("/projects/{project_id}/assets")

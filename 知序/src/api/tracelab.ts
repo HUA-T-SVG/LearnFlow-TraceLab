@@ -20,6 +20,27 @@ export interface TraceLabProject {
   counts?: { assets: number; traces: number; experiments: number }
 }
 
+export interface BoardRegion {
+  x: number
+  y: number
+  w: number
+  h: number
+  text: string
+  review: boolean
+}
+
+export interface Recognition {
+  state: 'off' | 'idle' | 'running' | 'failed' | 'ready'
+  mode: 'off' | 'ocr' | 'ocr_flash'
+  ticket: string
+  note: string
+  regions: BoardRegion[]
+  review_text: string
+  cached: boolean
+  pages: number
+  tokens: number | null
+}
+
 export interface TraceLabAsset {
   asset_id: string
   project_id: string
@@ -28,7 +49,8 @@ export interface TraceLabAsset {
   file_url: string
   raw_content: string
   corrected_content: string
-  confidence: number
+  confidence: number | null
+  recognition?: Recognition | null
   uncertain_boxes: unknown[]
   audio_timestamp_sec: number
   created_at: string
@@ -162,6 +184,9 @@ export interface LabSnapshot { project: TraceLabProject; events: LabEvent[]; sta
 const projectPath = (id: string) => '/api/v1/projects/' + encodeURIComponent(id)
 
 export const tracelabApi = {
+  recognize: (asset: TraceLabAsset, info: Recognition) => request<TraceLabAsset>(
+    projectPath(asset.project_id) + '/assets/' + encodeURIComponent(asset.asset_id) + '/recognize',
+    {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket:info.ticket,mode:info.mode})}),
   workbench: (id: string) => request<LabSnapshot>(projectPath(id) + '/workbench'),
   report: (id: string) => request<{ markdown: string; stats: LabStats }>(projectPath(id) + '/report'),
   resolve: (id: string, project: string) => request<TraceLabTrace>('/api/v1/traces/' + encodeURIComponent(id) + '/resolve?project_id=' + encodeURIComponent(project), {method: 'PATCH'}),

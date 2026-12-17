@@ -202,6 +202,14 @@ CREATE TABLE telemetry_logs (
 - **`DELETE /api/v1/projects/{project_id}`** — 删除项目及关联记录（素材文件一并清理），用于联调时清理测试数据
 
 ### 3.2 多端资产采集与“人机互纠”（M3 + M7）
+
+#### M6.2 已实现的板书识别
+
+- 上传、项目素材列表和工作台中的板书素材增加 `recognition`。其他素材返回 null。接口默认关闭云端上传，启用方式见[本机说明](./tracelab/docs/M6.2_板书识别与验收.md)。
+- 手动识别使用 `POST /api/v1/projects/{project_id}/assets/{asset_id}/recognize`。请求示例为 `{"mode":"ocr","ticket":""}`。mode 必须与服务端通告的 ocr 或 ocr_flash 一致，失败重试时带最新 ticket。返回当前素材，后台完成后发送项目内 RECOGNITION_CHANGED 通知，客户端重新读取。
+- recognition.state 取 off、idle、running、ready、failed。另含 mode、ticket、note、regions、review_text、cached、pages 和 tokens。重复调用已成功或进行中的任务不重发。模式冲突或过期重试返回 409，跨项目访问返回 404，识别关闭返回 503。
+- raw_content 保存去除版面标记的 OCR 文字。review_text 单独保存可选复核稿，corrected_content 仍由人工确认。regions 项为 `{x,y,w,h,text,review}`，左上角为原点，坐标和宽高都按图片尺寸归一化到 0～1。uncertain_boxes 仅包含待核对区域。新识别任务的 confidence 为 null。以下早期设计示例中的置信度仅作示意。
+
 - **`POST /api/v1/assets/upload`** (`multipart/form-data`) — 手机/平板上传板书图、录音或手写草图
   - Form 字段：`project_id`, `device_source` (`phone`/`tablet`/`pc`), `asset_type` (`blackboard_photo`/`audio_clip`/`handwriting`/`slide_page`), `file` (二进制文件), `audio_timestamp_sec` (可选，录音起点 Unix 秒；本地文件上传填 0)
   - 后端动作：保存压缩后文件 → 调用视觉/ASR 模型识别 → 计算置信度与存疑框 → 写入向量库 → 通过 WebSocket 向同项目三端广播 `ASSET_ADDED`。

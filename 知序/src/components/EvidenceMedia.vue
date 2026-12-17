@@ -6,6 +6,15 @@ import { assetUrl, type EvidenceMark, type TraceLabAsset } from '@/api/tracelab'
 const props = defineProps<{asset:TraceLabAsset; mark?:EvidenceMark; editable:boolean}>()
 const emit = defineEmits<{save:[mark:EvidenceMark]}>()
 const open = ref(false)
+const focus = ref<number>()
+const regions = computed(() => (props.asset.recognition?.regions || []).map((r,index) => ({
+  ...r, index, style: {left:r.x*100+'%', top:r.y*100+'%', width:r.w*100+'%',height:r.h*100+'%'}
+})).filter(r => r.review || r.index === focus.value))
+function showRegion(index:number) {
+  focus.value = index
+  open.value = true
+}
+defineExpose({showRegion})
 const audio = ref<HTMLAudioElement>()
 const url = computed(() => assetUrl(props.asset.file_url))
 const seconds = computed(() => props.mark && 'seconds' in props.mark ? props.mark.seconds : undefined)
@@ -58,14 +67,18 @@ function markTime(){
   </div>
   <template v-else>
     <button class="photo" aria-label="放大原图" @click="open=true">
-      <span class="surface"><img :src="url" alt="原始素材"/><i v-if="box" :style="frame(box)"/></span>
+      <span class="surface"><img :src="url" alt="原始素材"/>
+        <span v-for="r in regions" :key="r.index" class="ocr-box" :style="r.style" />
+        <i v-if="box" :style="frame(box)"/></span>
       <Maximize2 :size="26"/>
     </button>
     <button v-if="editable" class="edit" @click="open=true">{{ box?'调整高亮区域':'框选板书重点' }}</button>
-    <el-dialog v-model="open" title="查看原图" width="min(94vw, 980px)" top="5vh" append-to-body destroy-on-close @close="cancel">
+    <el-dialog v-model="open" title="查看原图" width="min(94vw, 980px)" top="5vh" append-to-body destroy-on-close @close="cancel(); focus=undefined">
       <p v-if="editable">在图上拖动框选，再保存到当前记录。</p>
+      <p v-if="regions.length" class="review-note">橙色虚线为待核对区域<span v-if="focus!==undefined">，青色实线为当前选区</span></p>
       <div class="surface large" :class="{draw:editable}" @pointerdown="begin" @pointermove="drag" @pointerup="drag" @pointercancel="cancel">
         <img :src="url" draggable="false" alt="课堂原图"/>
+        <span v-for="r in regions" :key="r.index" class="ocr-box" :class="{focused:r.index===focus}" :style="r.style"/>
         <i v-if="draft || box" :style="frame((draft || box)!)"/>
       </div>
       <template #footer><button v-if="editable" class="btn-primary" :disabled="!draft" @click="saveBox">保存并关联</button></template>
@@ -78,6 +91,9 @@ function markTime(){
 .surface{position:relative;display:block;width:fit-content;max-width:100%;margin:auto}
 .surface img{display:block;max-width:100%;max-height:290px}
 .surface.large img{max-height:62vh}
+.ocr-box {position:absolute;box-sizing:border-box;border:2px dashed #ff9843;background:#ff98431a;pointer-events:none}
+.ocr-box.focused {border:3px solid #24dbe5;background:#24dbe51c;box-shadow:0 0 0 1px #065571}
+.review-note {font-size:13px;margin:0 0 12px}
 .draw{touch-action:none;cursor:crosshair;user-select:none}
 .surface i{position:absolute;border:2px dashed #ffdb61;background:#ffc24420;pointer-events:none;box-shadow:0 0 0 1px #684a12}
 .photo :deep(svg){position:absolute;right:8px;bottom:8px;padding:5px;border-radius:6px;background:#050912cc}
