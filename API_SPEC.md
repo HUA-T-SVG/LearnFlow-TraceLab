@@ -203,6 +203,15 @@ CREATE TABLE telemetry_logs (
 
 ### 3.2 多端资产采集与“人机互纠”（M3 + M7）
 
+#### M6.2 课堂录音转写
+
+- 上传只保存原音。手动确认后使用 `POST /api/v1/projects/{project_id}/assets/{asset_id}/transcribe`，首次传 `{"consent":true,"ticket":""}`，重试使用最新 ticket。只接受布尔值 true。返回当前素材，后台异步处理，开始和结束发送项目内 RECOGNITION_CHANGED。处理中可重新获取项目素材。
+- 录音新增 `transcription` 对象，其他素材为 null。字段包括 state（off、idle、running、failed、ready）、ticket、note、duration_ms、cached、segments。每段包含 start_ms、end_ms、text。时间区间左闭右开，从单条原始录音的零点起算，独立于 audio_timestamp_sec 和人工证据定位。空文本表示本段未识别到文字。
+- 完成后按段合并写入 raw_content，保留 corrected_content。中断时 segments 保留已完成的片段。旧批次重试返回 409，跨项目返回 404，未确认或类型错误返回 400，服务关闭返回 503。配置和验收见[录音转写与回听](./tracelab/docs/M6.2_录音转写与回听.md)。
+- 裸 `.aac` 的素材额外返回 `playback_url`，指向原素材路径加 `?playback=wav`。播放器优先使用该字段，其他格式继续用 `file_url`。原始文件地址和字节保持不变。回听支持 GET、HEAD 和 Range。副本在本机首次访问时生成，解码失败返回 422，无需启用转写，不发送云端请求。
+- 同项目相同字节的录音优先复用已完成结果，其次加入有效批次。合并时保留最远已保存断点。旧任务已有完整连续片段时，经校验后可本地恢复完成，不重复发送。保留原有扣费记录及人工稿。
+- 每个后端进程最多同时发送 4 个转写请求。排队不扣费，发送前复核任务、密钥及项目额度，每段按秒向上取整。已经发出的请求无法撤回。多进程部署不共享并发上限。
+
 #### M6.2 已实现的板书识别
 
 - 上传、项目素材列表和工作台中的板书素材增加 `recognition`。其他素材返回 null。接口默认关闭云端上传，启用方式见[本机说明](./tracelab/docs/M6.2_板书识别与验收.md)。
@@ -212,7 +221,7 @@ CREATE TABLE telemetry_logs (
 
 - **`POST /api/v1/assets/upload`** (`multipart/form-data`) — 手机/平板上传板书图、录音或手写草图
   - Form 字段：`project_id`, `device_source` (`phone`/`tablet`/`pc`), `asset_type` (`blackboard_photo`/`audio_clip`/`handwriting`/`slide_page`), `file` (二进制文件), `audio_timestamp_sec` (可选，录音起点 Unix 秒；本地文件上传填 0)
-  - 后端动作：保存压缩后文件 → 调用视觉/ASR 模型识别 → 计算置信度与存疑框 → 写入向量库 → 通过 WebSocket 向同项目三端广播 `ASSET_ADDED`。
+  - 后端保存原文件，向同项目客户端广播 `ASSET_ADDED`。录音需要单独确认后才会转写，板书是否自动识别取决于后端配置。
   - Response `data`:
     ```json
     {

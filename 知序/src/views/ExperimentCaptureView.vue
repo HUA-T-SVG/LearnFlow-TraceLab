@@ -888,7 +888,10 @@ onUnmounted(() => {
           <div v-if="audioAssets.length" class="audio-list">
             <div v-for="item in audioAssets" :key="item.asset_id" class="audio-item"
               :id="'focus-' + item.asset_id" :class="{ 'handoff-focus': activeFocus === item.asset_id }">
-              <audio :src="assetUrl(item.file_url)" controls preload="metadata" />
+              <audio :src="assetUrl(item.playback_url || item.file_url)" controls :preload="item.playback_url ? 'none' : 'metadata'" />
+              <span v-if="item.transcription?.state==='running'" class="chip">正在转写</span>
+              <span v-else-if="item.transcription?.state==='ready'" class="chip">已转写 · 工作台可回听</span>
+              <span v-else-if="item.transcription?.state==='failed'" class="chip">转写中断 · 工作台可继续</span>
               <div class="audio-foot">
                 <span class="tiny dim">
                   {{ item.audio_timestamp_sec ? `录制起点 ${formatClock(item.audio_timestamp_sec)}` : '本地文件上传' }}

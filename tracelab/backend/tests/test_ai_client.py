@@ -1050,7 +1050,7 @@ class M1M5CompatibilityTests(unittest.TestCase):
         from app import models  # noqa: F401
 
         self.assertEqual(set(Base.metadata.tables), {
-            "image_recognitions",
+            "image_recognitions", "audio_transcriptions",
             "projects", "study_assets", "pending_upload_cleanup", "upload_receipts",
             "error_traces", "experiment_logs", "evidence_marks", "review_challenges", "telemetry_logs",
         })

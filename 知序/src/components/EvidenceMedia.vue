@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import { Activity, Maximize2 } from 'lucide-vue-next'
 import { assetUrl, type EvidenceMark, type TraceLabAsset } from '@/api/tracelab'
 
 const props = defineProps<{asset:TraceLabAsset; mark?:EvidenceMark; editable:boolean}>()
-const emit = defineEmits<{save:[mark:EvidenceMark]}>()
+const emit = defineEmits<{save:[mark:EvidenceMark], playback:[ms:number,playing:boolean]}>()
 const open = ref(false)
 const focus = ref<number>()
 const regions = computed(() => (props.asset.recognition?.regions || []).map((r,index) => ({
@@ -14,9 +15,26 @@ function showRegion(index:number) {
   focus.value = index
   open.value = true
 }
-defineExpose({showRegion})
+defineExpose({showRegion, playAt, pause})
 const audio = ref<HTMLAudioElement>()
-const url = computed(() => assetUrl(props.asset.file_url))
+function updateAudio() {
+  const player=audio.value
+  if (player) emit('playback', Math.round(player.currentTime*1000), !player.paused)
+}
+function pause(){ audio.value?.pause() }
+async function playAt(ms:number) {
+  const player=audio.value
+  if (!player) return
+  try {
+    player.currentTime=ms/1000
+    await player.play()
+    updateAudio()
+  } catch (error) {
+    if (player===audio.value && (error as Error).name!=='AbortError') ElMessage.warning('请在原音播放器中手动播放')
+  }
+}
+onBeforeUnmount(pause)
+const url = computed(() => assetUrl(props.asset.playback_url || props.asset.file_url))
 const seconds = computed(() => props.mark && 'seconds' in props.mark ? props.mark.seconds : undefined)
 const box = computed(() => props.mark && 'box' in props.mark ? props.mark.box : undefined)
 type Rect = [number,number,number,number]
@@ -61,7 +79,9 @@ function markTime(){
   <div v-if="asset.asset_type==='audio_clip'" class="audio">
     <Activity :size="32"/>
     <span>录音时间戳 {{ asset.audio_timestamp_sec }} 秒</span>
-    <audio ref="audio" :src="url" controls preload="metadata"/>
+    <audio ref="audio" :src="url" controls preload="metadata" @timeupdate="updateAudio"
+      @play="updateAudio" @pause="updateAudio" @seeked="updateAudio" @ended="updateAudio"/>
+    <a v-if="asset.playback_url" :href="assetUrl(asset.file_url)" target="_blank" rel="noreferrer">打开 AAC 原音</a>
     <button v-if="seconds!==undefined" class="jump" @click="seek">定位到 {{ seconds }} 秒</button>
     <button v-if="editable" @click="markTime">关联当前播放位置</button>
   </div>

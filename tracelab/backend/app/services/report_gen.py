@@ -6,15 +6,14 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..database import begin_read_snapshot
 from ..models import EvidenceMark, ErrorTrace, ExperimentLog, StudyAsset
 from ..serializers import to_asset, to_experiment, to_project, to_trace
 from .projects import require_project
 
 
 def snapshot(db: Session, project_id: str) -> dict:
-    # SQLite 的延迟事务不保证多次 SELECT 在同一快照中。
-    if db.get_bind().dialect.name == "sqlite":
-        db.connection().exec_driver_sql("BEGIN")
+    begin_read_snapshot(db)
     project = require_project(db, project_id)
     events = []
     for kind, model, serialize in [

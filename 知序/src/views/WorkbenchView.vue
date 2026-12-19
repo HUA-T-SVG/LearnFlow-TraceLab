@@ -13,6 +13,7 @@ import RunComparison from '@/components/RunComparison.vue'
 import ReportPreview from '@/components/ReportPreview.vue'
 import EvidenceMedia from '@/components/EvidenceMedia.vue'
 import BoardReading from '@/components/BoardReading.vue'
+import AudioReading from '@/components/AudioReading.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -32,6 +33,10 @@ const report = ref('')
 const level = ref(1)
 const detail = ref<HTMLElement>()
 const media = ref<InstanceType<typeof EvidenceMedia>>()
+const position = ref(-1)
+const playing = ref(false)
+watch([selected,preview], () => { position.value=-1; playing.value=false })
+function onPlayback(ms:number, active:boolean) { position.value=ms; playing.value=active }
 let pendingCheck = 0
 let revision = 0
 let listRevision = 0
@@ -49,7 +54,7 @@ const caption = (e: LabEvent) => e.kind === 'trace' ? e.data.error_message || e.
   e.data.corrected_content || e.data.recognition?.review_text || e.data.raw_content || e.id
 const events = computed(() => view.value?.events || [])
 const assets = computed(() => events.value.flatMap(e => e.kind === 'asset' ? [e.data] : []))
-watch(() => assets.value.some(a => a.recognition?.state === 'running'), pending => {
+watch(() => assets.value.some(a => a.recognition?.state === 'running' || a.transcription?.state === 'running'), pending => {
   window.clearInterval(pendingCheck)
   if (pending) pendingCheck = window.setInterval(schedule, 5000)
 })
@@ -287,6 +292,9 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); clearInterval(pendingC
             <p class="muted">{{ time(current.at) }} · {{ devices[current.data.device_source as keyof typeof devices] }}</p>
             <BoardReading v-if="current.data.recognition" :key="current.id" :asset="current.data"
               :info="current.data.recognition" @changed="schedule" @locate="media?.showRegion($event)"/>
+            <AudioReading v-else-if="current.data.transcription" :key="current.id" :asset="current.data"
+              :info="current.data.transcription" :position="position" :playing="playing"
+              @changed="schedule" @play="media?.playAt($event)" @pause="media?.pause()"/>
             <p v-else>{{ current.data.corrected_content || current.data.raw_content }}</p>
             <h3>引用这份素材的记录 · {{ related.length }}</h3>
             <p v-if="!related.length" class="muted">选择一条报错或实验，再将这份素材关联为依据。</p>
@@ -300,10 +308,11 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); clearInterval(pendingC
           <template v-if="evidence">
             <div class="row label"><b>{{ nameOf(evidence) }}</b><small>{{ time(evidence.created_at) }}</small></div>
             <EvidenceMedia ref="media" :key="selected+preview" :asset="evidence" :mark="current?.positions?.[preview]"
-              :editable="current?.kind!=='asset' && !writing" @save="action('link',$event)"/>
+              :editable="current?.kind!=='asset' && !writing" @save="action('link',$event)" @playback="onPlayback"/>
             <div class="row meta"><span>{{ preview }}</span><span>{{ devices[evidence.device_source as keyof typeof devices] }}</span></div>
             <button v-if="current?.kind!=='asset' && evidence.recognition" class="btn-ghost" @click="choose(preview,true)">查看板书识别</button>
-            <p v-else-if="!evidence.recognition && (evidence.corrected_content || evidence.raw_content)">{{ evidence.corrected_content || evidence.raw_content }}</p>
+            <button v-else-if="current?.kind!=='asset' && evidence.transcription" class="btn-ghost" @click="choose(preview,true)">查看录音转写</button>
+            <p v-else-if="!evidence.recognition && !evidence.transcription && (evidence.corrected_content || evidence.raw_content)">{{ evidence.corrected_content || evidence.raw_content }}</p>
             <button v-if="current?.kind!=='asset'" class="attach" :class="{linked}" :disabled="writing" @click="action('link')">
               <component :is="linked ? Unlink : Link2" :size="15"/>{{ linked ? '已关联 · 解除关联' : '关联为当前记录的依据' }}
             </button>

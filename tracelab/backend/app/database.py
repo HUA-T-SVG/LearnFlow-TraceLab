@@ -12,6 +12,14 @@ engine = create_engine(config.DATABASE_URL, connect_args=_connect_args, future=T
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
+def begin_read_snapshot(db: Session) -> None:
+    """SQLite 传统模式下 SELECT 不开启事务。让列表、关系和总数使用同一快照。"""
+    if db.get_bind().dialect.name == "sqlite":
+        conn = db.connection()
+        if not conn.connection.driver_connection.in_transaction:
+            conn.exec_driver_sql("BEGIN")
+
+
 def get_for_update(db: Session, model, key: str):
     """作为写事务的首次查询，在判断记录存在前取得锁，持有到提交或回滚。"""
     if db.get_bind().dialect.name == "sqlite":

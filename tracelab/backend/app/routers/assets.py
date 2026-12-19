@@ -2,13 +2,13 @@ import math
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, Request, UploadFile
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
-from ..database import get_db
+from ..database import begin_read_snapshot, get_db
 from ..errors import ApiError, RESOURCE_NOT_FOUND
 from .. import config
 from ..models import StudyAsset, UploadReceipt
@@ -16,7 +16,7 @@ from .ws import broadcast
 from ..serializers import asset_url, envelope, to_asset
 from ..services.projects import require_project
 from ..services.uploads import ASSET_KINDS, check_asset_meta, stage_upload
-from ..services import recognition, vision
+from ..services import recognition, transcription, vision
 
 router = APIRouter(prefix="/api/v1", tags=["assets"])
 
@@ -133,6 +133,36 @@ def recognize_asset(project_id: str, asset_id: str, payload: RecognitionRequest,
     return envelope(data)
 
 
+class TranscriptionRequest(BaseModel):
+    consent: StrictBool
+    ticket: str = Field(default="", max_length=32)
+
+
+@router.post("/projects/{project_id}/assets/{asset_id}/transcribe")
+def transcribe_asset(project_id: str, asset_id: str, payload: TranscriptionRequest,
+                     background: BackgroundTasks, db: Session = Depends(get_db)):
+    if not payload.consent:
+        raise ApiError("请先确认允许发送录音")
+
+    def find_audio():
+        asset = db.get(StudyAsset, asset_id)
+        if not asset or asset.project_id != project_id:
+            raise ApiError("当前项目没有该素材", code=RESOURCE_NOT_FOUND, status_code=404)
+        if asset.asset_type != "audio_clip":
+            raise ApiError("仅支持课堂录音")
+        return asset
+
+    digest = recognition.fingerprint(find_audio())
+    db.rollback()
+    require_project(db, project_id, for_write=True)
+    asset = find_audio()
+    transcription.reserve(db, asset, digest, payload.ticket, background)
+    db.flush()
+    data = to_asset(asset)
+    db.commit()
+    return envelope(data)
+
+
 @router.get("/projects/{project_id}/assets")
 def list_project_assets(
     project_id: str,
@@ -141,8 +171,11 @@ def list_project_assets(
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
 ):
+    begin_read_snapshot(db)
     require_project(db, project_id)
-    query = select(StudyAsset).where(StudyAsset.project_id == project_id)
+    query = select(StudyAsset).where(StudyAsset.project_id == project_id).options(
+        joinedload(StudyAsset.recognition), joinedload(StudyAsset.transcription)
+    )
     counter = select(func.count()).select_from(StudyAsset).where(StudyAsset.project_id == project_id)
     if asset_type:
         query = query.where(StudyAsset.asset_type == asset_type)

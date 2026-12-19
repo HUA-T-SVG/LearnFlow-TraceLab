@@ -41,16 +41,27 @@ export interface Recognition {
   tokens: number | null
 }
 
+export interface AudioTranscript {
+  state: 'off' | 'idle' | 'running' | 'failed' | 'ready'
+  note: string
+  ticket: string
+  duration_ms: number
+  cached: boolean
+  segments: {start_ms:number; end_ms:number; text:string}[]
+}
+
 export interface TraceLabAsset {
   asset_id: string
   project_id: string
   device_source: string
   asset_type: string
   file_url: string
+  playback_url?: string
   raw_content: string
   corrected_content: string
   confidence: number | null
   recognition?: Recognition | null
+  transcription?: AudioTranscript | null
   uncertain_boxes: unknown[]
   audio_timestamp_sec: number
   created_at: string
@@ -184,6 +195,9 @@ export interface LabSnapshot { project: TraceLabProject; events: LabEvent[]; sta
 const projectPath = (id: string) => '/api/v1/projects/' + encodeURIComponent(id)
 
 export const tracelabApi = {
+  transcribe: (asset: TraceLabAsset, ticket: string) => request<TraceLabAsset>(
+    projectPath(asset.project_id) + '/assets/' + encodeURIComponent(asset.asset_id) + '/transcribe',
+    {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket,consent:true})}),
   recognize: (asset: TraceLabAsset, info: Recognition) => request<TraceLabAsset>(
     projectPath(asset.project_id) + '/assets/' + encodeURIComponent(asset.asset_id) + '/recognize',
     {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket:info.ticket,mode:info.mode})}),

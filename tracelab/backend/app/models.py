@@ -34,6 +34,7 @@ class StudyAsset(Base):
     confidence: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
     uncertain_boxes: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     recognition: Mapped["ImageRecognition | None"] = relationship(lazy="selectin", uselist=False)
+    transcription: Mapped["AudioTranscription | None"] = relationship(lazy="selectin", uselist=False)
     audio_timestamp_sec: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
 
@@ -55,6 +56,22 @@ class ImageRecognition(Base):
     review_text: Mapped[str] = mapped_column(Text, default="")
     pages: Mapped[int] = mapped_column(Integer, default=0)
     tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class AudioTranscription(Base):
+    """一条录音的转写进度。同项目相同内容共享批次，按实际发送方累计额度。"""
+    __tablename__ = "audio_transcriptions"
+
+    asset_id: Mapped[str] = mapped_column(String(48), ForeignKey("study_assets.id", ondelete="CASCADE"), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(48), index=True)
+    digest: Mapped[str] = mapped_column(String(64), index=True)
+    ticket: Mapped[str] = mapped_column(String(32), index=True)
+    state: Mapped[str] = mapped_column(String(16))
+    updated_at: Mapped[datetime] = mapped_column(DateTime)
+    note: Mapped[str] = mapped_column(Text, default="")
+    segments: Mapped[str] = mapped_column(Text, default="[]")
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    charged_seconds: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class PendingUploadCleanup(Base):

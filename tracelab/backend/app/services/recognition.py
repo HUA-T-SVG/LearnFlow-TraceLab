@@ -34,7 +34,7 @@ def fingerprint(asset: StudyAsset) -> str:
         with _path(asset).open("rb") as stream:
             return hashlib.file_digest(stream, "sha256").hexdigest()
     except OSError:
-        raise ApiError("原图不可用，请重新上传") from None
+        raise ApiError("原始素材不可用，请重新上传") from None
 
 
 def _expired(job: Job) -> bool:

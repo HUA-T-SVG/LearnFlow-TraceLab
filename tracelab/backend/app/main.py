@@ -12,6 +12,7 @@ from . import config
 from .database import init_db, SessionLocal
 from .errors import register_error_handlers
 from .models import StudyAsset
+from .services import asr
 from .services.cleanup import cleanup_loop
 from .routers import assets, experiments, projects, traces, workbench, ws
 from .serializers import envelope
@@ -54,15 +55,33 @@ for router in (projects.router, assets.router, traces.router, experiments.router
     app.include_router(router)
 
 @app.api_route("/static/uploads/{project_id}/{filename}", methods=["GET", "HEAD"], include_in_schema=False)
-def uploaded_file(project_id: str, filename: str):
+def uploaded_file(project_id: str, filename: str, playback: str | None = None):
     # 被占用的文件可能尚未物理删除，只有仍在库中的素材可以下载。
     with SessionLocal() as db:
         asset = db.get(StudyAsset, Path(filename).stem)
         if not asset or asset.project_id != project_id or asset.file_path != f"uploads/{project_id}/{filename}":
             raise HTTPException(status_code=404)
         path = (config.DATA_DIR / asset.file_path).resolve()
+        audio = asset.asset_type == "audio_clip"
     if not path.is_relative_to(config.UPLOAD_DIR.resolve()) or not path.is_file():
         raise HTTPException(status_code=404)
+    if playback is not None:
+        if playback != "wav" or not audio or path.suffix.lower() != ".aac":
+            raise HTTPException(status_code=404)
+        try:
+            path = asr.playback_wav(path)
+        except asr.RecognitionError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        except FileNotFoundError:
+            raise HTTPException(status_code=404) from None
+        except OSError:
+            raise HTTPException(status_code=503, detail="无法生成回听副本，请检查存储空间") from None
+        # 解码期间可能已删除项目。缓存文件本身不作为可访问凭证。
+        with SessionLocal() as db:
+            current = db.get(StudyAsset, Path(filename).stem)
+            if not current or current.project_id != project_id or current.file_path != asset.file_path:
+                raise HTTPException(status_code=404)
+        return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "private, no-store"})
     return FileResponse(path)
 
 
